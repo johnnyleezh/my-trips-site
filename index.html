@@ -25,7 +25,7 @@
 <!-- Trip list -->
 <div id="home" class="screen" hidden>
   <header><div class="wrap" style="padding-bottom:40px">
-    <p>Your trips</p><h1>Trips</h1>
+    <p class="clock" id="homeclock"></p><p>Your trips</p><h1>Trips</h1>
   </div>
   <svg class="hills" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 52 C40 30 70 34 100 44 C130 22 170 18 200 40 C230 28 260 30 290 44 C320 26 360 24 400 38 V70 H0Z" fill="rgba(0,0,0,.18)"/><path d="M0 60 C50 46 90 50 130 58 C170 44 220 42 260 56 C300 46 350 48 400 54 V70 H0Z" fill="var(--bg)"/></svg>
   </header>
@@ -39,6 +39,7 @@
 <!-- One trip -->
 <div id="tripview" class="screen" hidden>
 <header><button id="backbtn">All trips</button><div class="wrap hpad">
+<p class="clock" id="clock"></p>
 <p id="status">Your trip</p>
 <h1 id="ttitle"></h1>
 <p id="tsub"></p>

@@ -44,8 +44,25 @@ const dayNum = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slic
 const fmtDay = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
 const startMin = r => { const m = r.time.match(/(\d{1,2}):(\d{2})/); if (!m) return null; return +m[1] * 60 + +m[2] + (r.nextDay ? 1440 : 0) };
 
+/* ---------- live clock ---------- */
+function clockText(tz, label) {
+  const d = new Date();
+  const f = o => new Intl.DateTimeFormat('en-GB', { timeZone: tz, ...o }).format(d);
+  return `${f({ hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })} · ${f({ weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')}${label ? ' · ' + label : ''}`;
+}
+function tick() {
+  const here = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  if (!$('home').hidden) $('homeclock').textContent = clockText(here, '');
+  if (TRIP && !$('tripview').hidden) {
+    const off = tz => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+    const same = off(here) === off(TRIP.timezone);
+    $('clock').textContent = clockText(TRIP.timezone, TRIP.clockLabel || 'local time') + (same ? '' : ` (your phone: ${off(here)})`);
+  }
+}
+setInterval(tick, 1000);
+
 /* ---------- screens ---------- */
-function screen(name) { for (const s of ['lock', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name }
+function screen(name) { for (const s of ['lock', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name; tick() }
 
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
