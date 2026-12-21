@@ -122,6 +122,7 @@ async function boot() {
     catch (e) { screen('lock'); $('lockerr').textContent = e.name === 'OperationError' ? 'The passphrase has changed. Enter the new one.' : 'Couldn’t load: ' + e.message; $('pass').focus(); return }
   }
   if (saved) $('lockerr').textContent = 'New: the app now uses a 6-digit PIN. Enter your passphrase once more to set it up.';
+  try { const m = sessionStorage.getItem('lockmsg'); if (m) { sessionStorage.removeItem('lockmsg'); $('lockerr').textContent = m } } catch (e) {}
   screen('lock'); $('pass').focus();
 }
 $('lockform').addEventListener('submit', async e => {
@@ -130,7 +131,9 @@ $('lockform').addEventListener('submit', async e => {
     const { raw, key } = await derive($('pass').value);
     INDEX = await getIndex(key); KEY = key; RAW = raw; $('lockcancel').hidden = true;
     $('pass').value = ''; $('lockerr').textContent = '';
-    if ($('remember').checked) { PENDING = raw; pinSetup() } else start();
+    if (!$('remember').checked) start();
+    else if (INDEX.pin === false) { await saveNoPin(key); start() } // access.json says no PIN for this passphrase
+    else { PENDING = raw; pinSetup() }
   } catch (err) { $('lockerr').textContent = err.name === 'OperationError' ? 'Wrong passphrase.' : 'Couldn’t load: ' + err.message }
   btn.disabled = false;
 });
@@ -203,6 +206,8 @@ document.addEventListener('visibilitychange', async () => {
 function sheet(open) { $('sheet').hidden = !open; delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone'; if (open) { kvGet('pin').then(r => { $('locknow').hidden = !r; pinToggleText(!!r) }); ($('locknow').hidden ? $('lockbtn') : $('locknow')).focus() } else $('menubtn').focus() }
 function pinToggleText(on) {
   const t = $('pintoggle'); t.hidden = !(INDEX && INDEX.admin && KEY);
+  if (INDEX && typeof INDEX.pin === 'boolean') { t.disabled = true; t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock: ' + (on ? 'on' : 'off'); t.querySelector('small').textContent = 'Set for all your devices by "pin" in access.json. Remove it there to choose per phone.'; return }
+  t.disabled = false;
   t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock: ' + (on ? 'on' : 'off');
   t.querySelector('small').textContent = on ? 'Turn off to open the app on this phone without a PIN. Anyone holding the phone can then see your trips.' : 'Turn on to ask for a 6-digit PIN when the app opens and after 5 minutes away.';
 }
@@ -238,7 +243,19 @@ $('backbtn').onclick = () => { location.hash = '#/' };
 
 const lockMem = () => { KEY = PINK = UP = null; psheet(false) };
 let started = false;
+// "pin" in access.json (true/false) applies to every device of that passphrase and overrides the switch
+async function pinPolicy() {
+  if (INDEX.pin === false && KEY && await kvGet('pin')) { await saveNoPin(KEY); toast('PIN lock turned off for all your devices') }
+  if (INDEX.pin === true && await kvGet('nopin')) {
+    if (RAW) { PENDING = RAW; pinSetup(); $('pinnote').textContent = 'The PIN lock was turned on for all your devices. Choose a PIN for this phone.'; return false }
+    const m = 'The PIN lock was turned on for all your devices. Enter your passphrase, then choose a PIN.';
+    try { sessionStorage.setItem('lockmsg', m) } catch (e) {} // kept if the app reloads for an update
+    await forget(); location.hash = ''; screen('lock'); $('lockerr').textContent = m; $('pass').focus(); return false;
+  }
+  return true;
+}
 async function start() {
+  if (!(await pinPolicy())) return;
   cacheAll(); upRender(); pump();
   if (!started) { started = true; addEventListener('hashchange', route) }
   if (!location.hash || location.hash === '#') {
