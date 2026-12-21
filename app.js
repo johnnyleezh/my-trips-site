@@ -55,7 +55,9 @@ async function saveNoPin(key) {
   await kvSet('key', key); await kvSet('nopin', true); await kvDel('pin'); await kvDel('pinfails');
   await kvDel('up'); PINK = UP = null; if (keep) await upStore(keep);
 }
-async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); await kvDel('up'); await kvDel('upk'); KEY = INDEX = TRIP = PINK = UP = null; PENDING = RAW = null }
+async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); await kvDel('up'); await kvDel('upk'); await clearPhotoCache(); KEY = INDEX = TRIP = PINK = UP = null; PENDING = RAW = null }
+// cached gallery lists and previews ('gl:', 'th:') are removed with the key
+const clearPhotoCache = () => kv('readwrite', s => s.getAllKeys()).then(ks => kv('readwrite', s => (ks || []).forEach(k => /^(gl|th):/.test(k) && s.delete(k)))).catch(() => {});
 let PENDING = null; // raw key bits waiting for a PIN to be chosen
 let RAW = null; // raw key bits of this session (memory only), so the owner can turn the PIN back on
 
@@ -241,7 +243,7 @@ $('refresh').onclick = async () => {
 };
 $('backbtn').onclick = () => { location.hash = '#/' };
 
-const lockMem = () => { KEY = PINK = UP = null; psheet(false) };
+const lockMem = () => { KEY = PINK = UP = null; $('lb').classList.remove('on') };
 let started = false;
 // "pin" in access.json (true/false) applies to every device of that passphrase and overrides the switch
 async function pinPolicy() {
@@ -378,11 +380,12 @@ function openTrip() {
 function go(sub) { const h = '#/' + TRIP_ID + '/' + sub; if (location.hash !== h) history.replaceState(null, '', h); showSub(sub) }
 function showSub(h) {
   let t = 'plan'; const m = h.match(/^day-(\d{4}-\d{2}-\d{2})$/);
-  if (m) { const i = D().findIndex(d => d.date === m[1]); if (i >= 0) cur = i } else if (['stay', 'food', 'todo'].includes(h)) t = h;
+  if (m) { const i = D().findIndex(d => d.date === m[1]); if (i >= 0) cur = i } else if (['stay', 'food', 'photos', 'todo'].includes(h)) t = h;
   document.body.dataset.t = t; document.querySelectorAll('#tripview main section').forEach(s => s.classList.toggle('on', s.id === t));
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.t === t));
   $('strip').style.display = t === 'plan' ? '' : 'none';
   if (t === 'plan') { renderStrip(); renderDay(); const sb = $('strip').querySelector('[aria-current=true]'); sb && sb.scrollIntoView({ inline: 'center', block: 'nearest' }); const nr = document.querySelector('.tl .now'); nr && !route.did && (route.did = 1, nr.scrollIntoView({ block: 'center' })) }
+  if (t === 'photos') openPhotos();
 }
 
 /* ---------- shared UI ---------- */
@@ -399,7 +402,7 @@ document.addEventListener('click', async e => {
 });
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if (!$('psheet').hidden) psheet(false); $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
+  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
   if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on')) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
@@ -418,7 +421,7 @@ async function ghPut(c, path, data, tries = 3) {
   const r = await fetch(`https://api.github.com/repos/${c.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', cache: 'no-store',
     headers: { authorization: 'Bearer ' + c.token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
     body: JSON.stringify({ message: 'Photo backup: ' + path.split('/').pop(), content: typeof data === 'string' ? btoa(data) : b64of(data) }) });
-  if (r.ok) return;
+  if (r.ok) return r.json().catch(() => null);
   const t = await r.text().catch(() => ''); let m = ''; try { m = JSON.parse(t).message || '' } catch (e) {}
   if (r.status === 422 && /sha/i.test(m)) return; // already there: an earlier try went through but its answer was lost
   if (r.status === 409 && tries > 1) { await new Promise(res => setTimeout(res, 1500)); return ghPut(c, path, data, tries - 1) } // another upload moved the branch
@@ -454,63 +457,155 @@ async function upStore(c) {
   UP = c;
 }
 
-// the queue: one record per photo ('q:<time>-<random>'), the photo's bytes included
+// the queue: one record per photo ('q:<time>-<random>'), the photo's bytes (and a small preview) included
 const qKeys = () => kv('readonly', s => s.getAllKeys()).then(a => (a || []).filter(k => String(k).startsWith('q:')).sort()).catch(() => []);
 function photoName(f, trip, tz) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(f.lastModified || Date.now())).map(x => [x.type, x.value]));
   const safe = (f.name || 'photo.jpg').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-60);
   return `photos/${trip}/${p.year}-${p.month}-${p.day}/${p.hour}${p.minute}${p.second}_${rnd(6)}_${safe}`;
 }
+// photos/<trip>/<date>/<file>  ->  thumbs/<trip>/<date>/<file>.jpg (about 480 px, for the gallery)
+const thumbPath = p => 'thumbs/' + p.slice(7) + '.jpg';
+const origName = p => p.split('/').pop().replace(/^\d{6}_[0-9a-f]{12}_/, '');
+async function makeThumb(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const s = Math.min(1, 480 / Math.max(img.naturalWidth, img.naturalHeight)), cv = document.createElement('canvas');
+    cv.width = Math.round(img.naturalWidth * s); cv.height = Math.round(img.naturalHeight * s); cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.75));
+  } catch (e) { return null } finally { URL.revokeObjectURL(url) }
+}
 async function addPhotos(files) {
-  if (!files.length) return;
+  if (!files.length || !TRIP_ID) return;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  const trip = TRIP && !$('tripview').hidden ? TRIP_ID : 'other', tz = trip !== 'other' ? TRIP.timezone : undefined;
   let n = 0;
   for (const f of files) {
     if (f.size > 95e6) { toast((f.name || 'A photo') + ' is too big for GitHub'); continue }
-    try { const data = await f.arrayBuffer(); await kv('readwrite', s => s.put({ name: photoName(f, trip, tz), data, size: f.size }, 'q:' + Date.now().toString(36) + '-' + rnd(4))); n++ }
-    catch (e) { toast('Couldn’t keep ' + (f.name || 'a photo') + ': phone storage may be full'); break }
+    try {
+      const data = await f.arrayBuffer(), t = await makeThumb(f), thumb = t ? await t.arrayBuffer() : null;
+      await kv('readwrite', s => s.put({ name: photoName(f, TRIP_ID, TRIP.timezone), data, thumb, size: f.size }, 'q:' + Date.now().toString(36) + '-' + rnd(4))); n++;
+    } catch (e) { toast('Couldn’t keep ' + (f.name || 'a photo') + ': phone storage may be full'); break }
   }
   if (n) toast(`${n} photo${n > 1 ? 's' : ''} added`); await upRender(); pump();
 }
 let pumping = false;
 async function pump() {
   if (pumping || !KEY) return; const c = await upLoad(); if (!c) return upRender();
-  pumping = true; let err = '';
+  pumping = true; let err = '', any = false;
   try {
     for (const k of await qKeys()) {
       if (!KEY || UP !== c) break;
       const it = await kvGet(k); if (!it) continue;
-      upRender('Uploading ' + it.name.split('/').pop().replace(/^\d+_[0-9a-f]+_/, '') + '…');
-      await ghPut(c, it.name, it.data);
-      await kvDel(k); await kvSet('upcount', ((await kvGet('upcount')) || 0) + 1);
+      upRender('Uploading ' + origName(it.name) + '…');
+      if (it.thumb) await ghPut(c, thumbPath(it.name), it.thumb); // preview first, so a gallery never lists a photo without one
+      const res = await ghPut(c, it.name, it.data);
+      if (it.thumb && res && res.content) await kvSet('th:' + res.content.sha, it.thumb);
+      await kvDel(k); await kvSet('upcount', ((await kvGet('upcount')) || 0) + 1); any = true;
     }
   } catch (e) { err = upWhy(e, c) }
   pumping = false; await kvSet('uperr', err); upRender();
+  if (any && TRIP_ID && $('photos').classList.contains('on')) loadGallery();
 }
 addEventListener('online', pump);
 setInterval(() => { if (KEY && !document.hidden) pump() }, 120000);
 
+/* ---------- Photos tab: this trip's folder (photos/<trip id>/), grouped by day ---------- */
+async function ghGet(c, path, raw) {
+  const r = await fetch(`https://api.github.com/repos/${c.repo}/${path}`, { cache: 'no-store', headers: { authorization: 'Bearer ' + c.token, accept: raw ? 'application/vnd.github.raw' : 'application/vnd.github+json', 'x-github-api-version': '2022-11-28' } });
+  if (!r.ok) { let m = ''; try { m = (await r.json()).message || '' } catch (e) {} const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e }
+  return raw ? r.blob() : r.json();
+}
+const fileUrl = p => 'contents/' + p.split('/').map(encodeURIComponent).join('/');
+let GAL = [], GTRIP = null, gerr = '';
+async function loadGallery() {
+  const trip = TRIP_ID; if (GTRIP !== trip) { GAL = (await kvGet('gl:' + trip)) || []; GTRIP = trip; drawGallery() }
+  const c = await upLoad(); if (!c) { gerr = ''; return drawGallery() }
+  try {
+    const t = await ghGet(c, 'git/trees/HEAD?recursive=1'), pre = `photos/${trip}/`;
+    const thumbs = new Set(t.tree.filter(x => x.path.startsWith('thumbs/' + trip + '/')).map(x => x.path));
+    const list = t.tree.filter(x => x.type === 'blob' && x.path.startsWith(pre) && !x.path.includes('/.'))
+      .map(x => ({ p: x.path, sha: x.sha, size: x.size, th: thumbs.has(thumbPath(x.path)) })).sort((a, b) => a.p.localeCompare(b.p));
+    if (GTRIP !== trip) return; GAL = list; gerr = t.truncated ? 'The repository is very large; some photos may be missing here.' : ''; await kvSet('gl:' + trip, list);
+  } catch (e) { gerr = e.status === 409 ? '' /* empty repository */ : upWhy(e, c).replace('Upload failed', 'Couldn’t load the photos').replace('can’t write to', 'can’t open') + (GAL.length ? ' Showing the last saved list.' : '') }
+  drawGallery();
+}
+const dayLabel = date => { const i = TRIP ? D().findIndex(d => d.date === date) : -1; return i >= 0 ? `Day ${i + 1} · ${fmtDay(date)} · ${D()[i].city}` : fmtDay(date) };
+let qurls = [];
+async function drawGallery() {
+  if (!TRIP_ID || !$('photos').classList.contains('on')) return;
+  qurls.forEach(u => URL.revokeObjectURL(u)); qurls = [];
+  const waiting = []; for (const k of await qKeys()) { const it = await kvGet(k); if (it && it.name.startsWith(`photos/${TRIP_ID}/`)) waiting.push(it) }
+  let h = '';
+  if (waiting.length) h += `<h3>Waiting to upload</h3><div class="grid">` + waiting.map(it => { const u = it.thumb ? URL.createObjectURL(new Blob([it.thumb], { type: 'image/jpeg' })) : ''; if (u) qurls.push(u); return `<div class="ph wait">${u ? `<img src="${u}" alt="">` : `<span>${esc(origName(it.name))}</span>`}</div>` }).join('') + '</div>';
+  const days = {}; GAL.forEach((x, i) => { const d = x.p.split('/')[2]; (days[d] = days[d] || []).push(i) });
+  h += Object.keys(days).sort().map(d => `<h3>${esc(dayLabel(d))} <small>${days[d].length}</small></h3><div class="grid">` + days[d].map(i => `<button class="ph" data-gi="${i}" aria-label="Photo ${esc(origName(GAL[i].p))}"><img alt="" data-sha="${GAL[i].sha}"></button>`).join('') + '</div>').join('');
+  if (!h) h = `<p class="note">${(await upLoad()) ? 'No photos for this trip yet.' : 'Set up the repository to see and upload photos.'}</p>`;
+  $('gallery').innerHTML = h; $('gerr').textContent = gerr;
+  $('gallery').querySelectorAll('img[data-sha]').forEach(im => thumbIO.observe(im));
+}
+// previews: from this phone's cache, else the repository's thumbs/ copy, else made from the photo (and saved back)
+const TURL = new Map(), FULL = new Map();
+async function thumbFor(x) {
+  if (TURL.has(x.sha)) return TURL.get(x.sha);
+  let b = await kvGet('th:' + x.sha), blob = b && new Blob([b], { type: 'image/jpeg' });
+  if (!blob) {
+    const c = await upLoad(); if (!c) return '';
+    if (x.th) blob = await ghGet(c, fileUrl(thumbPath(x.p)), true);
+    else { const full = await fullFor(x); blob = await makeThumb(full.blob); if (blob) ghPut(c, thumbPath(x.p), await blob.arrayBuffer()).catch(() => {}) }
+    if (blob) await kvSet('th:' + x.sha, await blob.arrayBuffer());
+  }
+  const u = blob ? URL.createObjectURL(blob) : ''; TURL.set(x.sha, u); return u;
+}
+async function fullFor(x) {
+  if (FULL.has(x.sha)) return FULL.get(x.sha);
+  const c = await upLoad(), blob = await ghGet(c, fileUrl(x.p), true), f = { blob, url: URL.createObjectURL(blob) };
+  FULL.set(x.sha, f); return f;
+}
+let tbusy = 0; const tq = [];
+function thumbNext() {
+  while (tbusy < 4 && tq.length) {
+    const im = tq.shift(), x = GAL.find(g => g.sha === im.dataset.sha); if (!x || !im.isConnected) continue;
+    tbusy++; thumbFor(x).then(u => { if (u) im.src = u; else im.parentNode.classList.add('none') }, () => im.parentNode.classList.add('none')).finally(() => { tbusy--; thumbNext() });
+  }
+}
+const thumbIO = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { thumbIO.unobserve(e.target); tq.push(e.target); thumbNext() } }), { rootMargin: '400px' });
+
+// viewer: swipe through this trip's photos; the full photo loads when shown
+function openViewer(i) {
+  $('lbs').innerHTML = GAL.map((x, k) => `<figure data-vi="${k}"><img alt="${esc(origName(x.p))}" ${TURL.get(x.sha) ? `src="${TURL.get(x.sha)}"` : ''}><figcaption>${k + 1} / ${GAL.length} · ${esc(dayLabel(x.p.split('/')[2]))} · ${x.p.split('/')[3].replace(/^(\d\d)(\d\d).*/, '$1:$2')}<button class="b dl" data-dl="${k}">Download</button></figcaption></figure>`).join('');
+  $('lb').classList.add('on'); $('lbs').scrollLeft = i * $('lbs').clientWidth; $('lbx').focus();
+  $('lbs').querySelectorAll('figure').forEach(f => fullIO.observe(f));
+}
+const fullIO = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return; fullIO.unobserve(e.target); const x = GAL[+e.target.dataset.vi], im = e.target.querySelector('img');
+  fullFor(x).then(f => { if (im.isConnected) im.src = f.url }, () => { const c = e.target.querySelector('figcaption'); if (c && !c.querySelector('.err')) c.insertAdjacentHTML('afterbegin', '<span class="err">Full photo needs a connection · </span>') });
+}), { root: null, threshold: 0.5 });
+async function download(x) {
+  try {
+    toast('Downloading ' + origName(x.p) + '…'); const f = await fullFor(x);
+    const a = document.createElement('a'); a.href = f.url; a.download = origName(x.p); document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) { toast('Couldn’t download: ' + (e.name === 'TypeError' ? 'offline' : e.message)) }
+}
+
 async function upRender(busy) {
   const builtin = !!(INDEX && INDEX.photos), waiting = (await qKeys()).length, done = (await kvGet('upcount')) || 0, err = !busy && (await kvGet('uperr')), set = builtin || !!(await kvGet('up'));
-  $('photobtn').querySelector('i').textContent = waiting || ''; $('photobtn').querySelector('i').hidden = !waiting;
-  if ($('psheet').hidden) return;
+  const badge = document.querySelector('#tabs [data-t=photos] i'); if (badge) { badge.textContent = waiting || ''; badge.hidden = !waiting }
+  if (!$('photos').classList.contains('on')) return;
   const pinned = builtin || !!(await kvGet('pin') || await kvGet('nopin'));
   $('pstat').textContent = !pinned ? 'Backup needs the app to remember this phone: use Lock › Forget this phone, then unlock with “Remember on this phone” ticked. Photos you add now wait here.'
-    : busy || [waiting ? `${waiting} waiting on this phone` : 'Nothing waiting', `${done} uploaded from this phone`].join(' · ') + (set ? builtin ? `. Backing up to ${INDEX.photos.repo} (set by your passphrase).` : '' : '. Set up the repository to start uploading.');
+    : busy || [waiting ? `${waiting} waiting on this phone` : 'All uploaded', `${done} uploaded from this phone`].join(' · ') + (set ? builtin ? ` · ${UP ? UP.repo : INDEX.photos.repo}` : '' : '. Set up the repository to start uploading.');
   $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned || builtin;
-  $('pset').querySelector('b').textContent = set ? 'Change repository' : 'Set up repository';
+  $('pset').textContent = set ? 'Change repository' : 'Set up repository';
+  if (!busy) drawGallery();
 }
-function psheet(open) {
-  $('psheet').hidden = !open; $('pform').hidden = true; $('pformerr').textContent = '';
-  if (open) { psheet.from = document.activeElement; upRender(); $('padd').focus() } else if (psheet.from && psheet.from.isConnected && !psheet.from.closest('[hidden]')) { psheet.from.focus(); psheet.from = null }
-}
-$('photobtn').onclick = () => psheet(true);
-$('photobtn2').onclick = () => psheet(true);
-$('psheet').addEventListener('click', e => { if (e.target.closest('[data-pclose]')) psheet(false) });
+function openPhotos() { $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
 $('padd').onclick = () => $('pfile').click();
 $('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
 $('pnow').onclick = () => { kvSet('uperr', ''); pump() };
+$('prefresh').onclick = () => { loadGallery(); pump() };
+$('gallery').addEventListener('click', e => { const b = e.target.closest('[data-gi]'); if (b) openViewer(+b.dataset.gi) });
+$('lbs').addEventListener('click', e => { const b = e.target.closest('[data-dl]'); if (b) download(GAL[+b.dataset.dl]) });
 $('pset').onclick = async () => { const f = $('pform'), c = await upStored(); f.hidden = !f.hidden; if (!f.hidden) { f.repo.value = c ? c.repo : f.repo.value || 'johnnyleezh/my-trips-photos'; f.token.value = ''; f.token.placeholder = c ? 'Unchanged' : 'github_pat_…'; f.repo.focus() } };
 $('pform').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, old = await upStored();

@@ -83,7 +83,7 @@ h3{font-size:20px;margin:26px 0 10px}
 .spice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .spice button{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:10px 4px;min-height:44px}
 .spice button b{display:block;font-family:var(--zh);font-size:22px}
-#tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
+#tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
 #tabs button{border:0;background:none;min-height:60px;font-size:12px;font-weight:600;color:var(--mute);display:grid;place-items:center;gap:2px;padding:6px 0}
 #tabs svg{width:22px;height:22px}
 #tabs button[aria-current=true]{color:var(--red)}
@@ -128,7 +128,7 @@ h3{font-size:20px;margin:26px 0 10px}
 #offline{font-size:13px;color:var(--mute)}
 [hidden]{display:none!important}
 .clock{font-weight:700;font-variant-numeric:tabular-nums;font-size:15px;letter-spacing:.01em;margin:0 0 2px!important}
-#tripview .clock{padding-right:162px}
+#tripview .clock{padding-right:110px}
 #pin{display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;max-width:420px;margin:0 auto;padding:32px 24px}
 #pin h1{font-size:28px;margin:0 0 6px;font-weight:800}
 #pin p{color:var(--mute);margin:0 0 24px;min-height:1.5em}
@@ -154,16 +154,29 @@ h3{font-size:20px;margin:26px 0 10px}
 .sheet .danger .ic{background:color-mix(in srgb,#c4261a 12%,transparent)}
 .sheet .cancel{width:100%;min-height:48px;margin-top:8px;border:1px solid var(--line);background:var(--card);border-radius:14px;font-weight:700}
 @keyframes up{from{transform:translateY(100%)}}@keyframes fade{from{opacity:0}}
-.hdrbtns{position:absolute;top:max(14px,env(safe-area-inset-top,0px));right:max(16px,env(safe-area-inset-right,0px));z-index:3;display:flex;gap:8px}
-.hdrbtns .hdrbtn{position:static}
-#photobtn{padding:0 11px;position:relative}
-#photobtn i{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:#f2b705;color:#1d1512;font:800 11px/18px system-ui,sans-serif;font-style:normal;text-align:center}
-#photobtn i[hidden]{display:none}
 .sheet .panel{max-height:92vh;overflow-y:auto}
-.sheet .pstat{margin:0 4px 6px;color:var(--mute);font-size:14px}
-.sheet .perr{margin:0 4px 6px;color:var(--redd);font-size:14px}
-.sheet .perr:empty{display:none}
+.pstat{margin:0 4px 6px;color:var(--mute);font-size:14px}
+.perr{margin:0 4px 6px;color:var(--redd);font-size:14px}
+.perr:empty{display:none}
 #pform{display:grid;gap:10px;padding:4px 4px 8px}
 #pform label{display:grid;gap:4px;font-size:13px;font-weight:700;color:var(--mute)}
 #pform input{width:100%;font:inherit;font-size:16px;padding:11px 14px;border-radius:12px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
-.sheet .opt[hidden],#pform[hidden]{display:none}
+.sheet .opt[hidden],#pform[hidden],#photos .b[hidden]{display:none}
+#tabs button{position:relative}
+#tabs button i{position:absolute;top:4px;left:calc(50% + 6px);min-width:18px;height:18px;padding:0 5px;border-radius:9px;background:var(--red);color:#fff;font:800 11px/18px system-ui,sans-serif;font-style:normal;text-align:center}
+#tabs button i[hidden]{display:none}
+.pctl{display:grid;gap:8px;margin:16px 0 4px}
+.pctl .pstat,.pctl .perr{margin:0}
+.pctl .btns{display:flex;gap:8px;flex-wrap:wrap}
+#photos h3 small{color:var(--mute);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+@media (min-width:600px){.grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.ph{aspect-ratio:1;border:0;padding:0;border-radius:8px;overflow:hidden;background:var(--line);display:grid;place-items:center}
+.ph img{width:100%;height:100%;object-fit:cover;display:block}
+.ph img:not([src]){visibility:hidden}
+.ph.none::after{content:"Photo";font-size:12px;color:var(--mute)}
+.ph.wait{opacity:.6}.ph.wait span{font-size:11px;padding:4px;word-break:break-all}
+#lbs figcaption{display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:center;text-align:center}
+#lbs .dl{min-height:36px}
+#lbs .err{color:#f2b705}
+#lbs .dl{color:#1d1512;background:#fff;border:0}
