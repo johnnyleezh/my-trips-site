@@ -27,12 +27,22 @@ async function derive(pass) {
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(s.salt), iterations: s.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
 }
-async function getEnc(path, key = KEY) {
+async function getBytes(path) {
   const r = await fetch(path, { cache: 'no-cache' });
   if (!r.ok) throw new Error('fetch ' + path + ' ' + r.status);
-  const buf = new Uint8Array(await r.arrayBuffer());
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
-  return JSON.parse(new TextDecoder().decode(plain));
+  return new Uint8Array(await r.arrayBuffer());
+}
+const open = async (key, buf) => JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12))));
+// the trip list for this passphrase: try the key on each slot, use the one that opens
+async function getIndex(key = KEY) {
+  const r = await fetch('slots.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('fetch slots.json ' + r.status);
+  for (const s of (await r.json()).slots) { try { return await open(key, b64(s)) } catch (e) {} }
+  const err = new Error('wrong passphrase'); err.name = 'OperationError'; throw err;
+}
+async function getTrip(id) {
+  const meta = INDEX.trips.find(t => t.id === id); if (!meta) throw new Error('no trip');
+  const key = await crypto.subtle.importKey('raw', b64(meta.key), 'AES-GCM', false, ['decrypt']);
+  return open(key, await getBytes('trips/' + id + '.bin'));
 }
 
 /* ---------- time helpers in the trip's own time zone ---------- */
@@ -74,14 +84,14 @@ async function boot() {
   try { const m = sessionStorage.getItem('updated'); if (m) { sessionStorage.removeItem('updated'); setTimeout(() => toast(m), 300) } } catch (e) {}
   try { await site() } catch (e) { screen('lock'); $('lockerr').textContent = 'Can’t reach the site and nothing is saved offline yet. Connect once to set up.'; return }
   const saved = await kvGet('key');
-  if (saved) { try { KEY = saved; INDEX = await getEnc('index.bin'); return start() } catch (e) { KEY = null } }
+  if (saved) { try { KEY = saved; INDEX = await getIndex(); return start() } catch (e) { KEY = null } }
   screen('lock'); $('pass').focus();
 }
 $('lockform').addEventListener('submit', async e => {
   e.preventDefault(); const btn = $('unlock'); btn.disabled = true; $('lockerr').textContent = 'Unlocking…';
   try {
     const k = await derive($('pass').value);
-    INDEX = await getEnc('index.bin', k); KEY = k;
+    INDEX = await getIndex(k); KEY = k;
     if ($('remember').checked) await kvSet('key', k);
     $('pass').value = ''; $('lockerr').textContent = ''; start();
   } catch (err) { $('lockerr').textContent = err.name === 'OperationError' ? 'Wrong passphrase.' : 'Couldn’t load: ' + err.message }
@@ -93,7 +103,7 @@ $('refresh').onclick = async () => {
   try {
     // 1. make sure we are online and the passphrase still opens the new trip list
     const r = await fetch('site.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('offline');
-    INDEX = await getEnc('index.bin');
+    INDEX = await getIndex();
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (reg && reg.active) {
       // 2. the service worker downloads everything fresh, then swaps out the old saved copy
@@ -144,7 +154,7 @@ async function route() {
   const [id, sub = ''] = h.split('/');
   if (id !== TRIP_ID || !TRIP) {
     const meta = INDEX.trips.find(t => t.id === id); if (!meta) { location.hash = '#/'; return }
-    try { TRIP = await getEnc('trips/' + id + '.bin'); TRIP_ID = id } catch (e) { toast('Couldn’t open that trip offline'); location.hash = '#/'; return }
+    try { TRIP = await getTrip(id); TRIP_ID = id } catch (e) { toast('Couldn’t open that trip offline'); location.hash = '#/'; return }
     openTrip();
   }
   showSub(sub);
