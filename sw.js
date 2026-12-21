@@ -2,7 +2,7 @@
 // (trip files: the saved copy first, updated in the background).
 // Network requests skip the browser's HTTP cache (GitHub Pages lets browsers keep files
 // for 10 minutes), so a new version shows up as soon as it is published.
-const CACHE = 'trips-1797857247906';
+const CACHE = 'trips-1797857269772';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'site.json', 'slots.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 const fresh = url => fetch(new Request(url, { cache: 'no-store' }));
 
