@@ -18,6 +18,7 @@
     <input type="password" id="pass" autocomplete="current-password" aria-label="Passphrase" placeholder="Passphrase" required>
     <label class="rm"><input type="checkbox" id="remember" checked>Remember on this phone, with a PIN</label>
     <button class="bigbtn" id="unlock">Unlock</button>
+    <button class="b" id="lockcancel" type="button" hidden>Cancel</button>
   </form>
   <div id="lockerr" role="alert"></div>
 </div>
@@ -30,6 +31,7 @@
     <input id="pinin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="6-digit PIN"></label>
   <div id="pinerr" role="alert"></div>
   <button class="b" id="pinforgot" type="button">Forgot PIN? Use passphrase</button>
+  <button class="b" id="pincancel" type="button" hidden>Cancel</button>
 </div>
 
 <!-- Trip list -->
@@ -80,6 +82,7 @@
   <div class="grab" aria-hidden="true"></div>
   <h2 id="sheettitle">Lock options</h2>
   <button class="opt" id="locknow"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></span><span><b>Lock now</b><small>Close your trips now. Your PIN opens them again.</small></span></button>
+  <button class="opt" id="pintoggle" role="switch" aria-checked="true" hidden><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="5"/><circle cx="16" cy="12" r="2.5"/></svg></span><span><b>PIN lock: on</b><small></small></span></button>
   <button class="opt danger" id="lockbtn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></span><span><b>Forget this phone</b><small>Removes the saved key and PIN. You’ll need your passphrase to open the app again. Checklist ticks are kept.</small></span></button>
   <button class="cancel" data-close>Cancel</button>
 </div></div>
