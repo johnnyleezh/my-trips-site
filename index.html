@@ -16,10 +16,20 @@
   <p>Enter your passphrase. The itinerary is encrypted, so nothing is readable without it.</p>
   <form id="lockform">
     <input type="password" id="pass" autocomplete="current-password" aria-label="Passphrase" placeholder="Passphrase" required>
-    <label class="rm"><input type="checkbox" id="remember" checked>Remember on this phone</label>
+    <label class="rm"><input type="checkbox" id="remember" checked>Remember on this phone, with a PIN</label>
     <button class="bigbtn" id="unlock">Unlock</button>
   </form>
   <div id="lockerr" role="alert"></div>
+</div>
+
+<!-- PIN -->
+<div id="pin" class="screen" hidden>
+  <h1 id="pintitle">Enter your PIN</h1>
+  <p id="pinnote"></p>
+  <label id="pinbox" for="pinin"><span id="pindots" aria-hidden="true"></span>
+    <input id="pinin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="6-digit PIN"></label>
+  <div id="pinerr" role="alert"></div>
+  <button class="b" id="pinforgot" type="button">Forgot PIN? Use passphrase</button>
 </div>
 
 <!-- Trip list -->
@@ -32,7 +42,7 @@
   <main class="wrap">
     <div class="trips" id="triplist"></div>
     <p id="offline"></p>
-    <div class="homefoot"><button class="b" id="refresh">Check for updates &amp; clear cache</button><button class="b" id="lockbtn">Lock and forget passphrase</button></div>
+    <div class="homefoot"><button class="b" id="refresh">Check for updates &amp; clear cache</button><button class="b" id="lockbtn">Forget passphrase &amp; PIN on this phone</button></div>
   </main>
 </div>
 

@@ -1,7 +1,7 @@
 // Offline support: try the network first (short timeout), fall back to the saved copy.
 // Network requests skip the browser's HTTP cache (GitHub Pages lets browsers keep files
 // for 10 minutes), so a new version shows up as soon as it is published.
-const CACHE = 'trips-1797838123231';
+const CACHE = 'trips-1797838835035';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'site.json', 'slots.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 const fresh = url => fetch(new Request(url, { cache: 'no-store' }));
 

@@ -22,11 +22,32 @@ const kvDel = k => kv('readwrite', s => s.delete(k)).catch(() => null);
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 let KEY = null, SITE = null, INDEX = null, TRIP = null, TRIP_ID = null;
 async function site() { if (!SITE) { const r = await fetch('site.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('site'); SITE = await r.json() } return SITE }
+const PIN_ITER = 600000, PIN_TRIES = 5;
+// passphrase -> raw key bits (kept only so they can be sealed with the PIN) + a decrypt-only key
 async function derive(pass) {
   const s = await site();
-  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(s.salt), iterations: s.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveBits']);
+  const raw = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(s.salt), iterations: s.iter }, base, 256));
+  return { raw, key: await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']) };
 }
+async function pinKey(pin, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: iter }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+// the saved passphrase key, encrypted with the PIN; only this sealed copy is stored on the phone
+async function savePin(pin, raw) {
+  const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await pinKey(pin, salt, PIN_ITER), raw));
+  await kvSet('pin', { v: 1, salt, iv, ct, iter: PIN_ITER }); await kvSet('pinfails', 0); await kvDel('key');
+}
+async function openPin(pin) {
+  const rec = await kvGet('pin'); if (!rec) throw new Error('no pin');
+  const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, await pinKey(pin, rec.salt, rec.iter), rec.ct);
+  return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+}
+async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); KEY = INDEX = TRIP = null; PENDING = null }
+let PENDING = null; // raw key bits waiting for a PIN to be chosen
+
 async function getBytes(path) {
   const r = await fetch(path, { cache: 'no-cache' });
   if (!r.ok) throw new Error('fetch ' + path + ' ' + r.status);
@@ -72,7 +93,7 @@ function tick() {
 setInterval(tick, 1000);
 
 /* ---------- screens ---------- */
-function screen(name) { for (const s of ['lock', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name; tick() }
+function screen(name) { for (const s of ['lock', 'pin', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name; tick() }
 
 async function boot() {
   if ('serviceWorker' in navigator) {
@@ -83,21 +104,68 @@ async function boot() {
   }
   try { const m = sessionStorage.getItem('updated'); if (m) { sessionStorage.removeItem('updated'); setTimeout(() => toast(m), 300) } } catch (e) {}
   try { await site() } catch (e) { screen('lock'); $('lockerr').textContent = 'Can’t reach the site and nothing is saved offline yet. Connect once to set up.'; return }
-  const saved = await kvGet('key');
-  if (saved) { try { KEY = saved; INDEX = await getIndex(); return start() } catch (e) { KEY = null } }
+  if (await kvGet('pin')) return pinLock();
+  if (await kvGet('key')) $('lockerr').textContent = 'New: the app now uses a 6-digit PIN. Enter your passphrase once more to set it up.';
   screen('lock'); $('pass').focus();
 }
 $('lockform').addEventListener('submit', async e => {
   e.preventDefault(); const btn = $('unlock'); btn.disabled = true; $('lockerr').textContent = 'Unlocking…';
   try {
-    const k = await derive($('pass').value);
-    INDEX = await getIndex(k); KEY = k;
-    if ($('remember').checked) await kvSet('key', k);
-    $('pass').value = ''; $('lockerr').textContent = ''; start();
+    const { raw, key } = await derive($('pass').value);
+    INDEX = await getIndex(key); KEY = key;
+    $('pass').value = ''; $('lockerr').textContent = '';
+    if ($('remember').checked) { PENDING = raw; pinSetup() } else start();
   } catch (err) { $('lockerr').textContent = err.name === 'OperationError' ? 'Wrong passphrase.' : 'Couldn’t load: ' + err.message }
   btn.disabled = false;
 });
-$('lockbtn').onclick = async () => { await kvDel('key'); KEY = INDEX = TRIP = null; location.hash = ''; screen('lock') };
+
+/* ---------- PIN screens ---------- */
+const pinField = () => $('pinin');
+function pinScreen(title, note, onDone) {
+  screen('pin'); $('pintitle').textContent = title; $('pinnote').textContent = note; $('pinerr').textContent = '';
+  $('pinforgot').hidden = !!PENDING; const f = pinField(); f.value = ''; f.disabled = false; drawDots(); f.focus(); pinScreen.done = onDone;
+}
+function drawDots() { const n = pinField().value.length; $('pindots').innerHTML = Array.from({ length: 6 }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') }
+pinField().addEventListener('input', async () => {
+  const f = pinField(); f.value = f.value.replace(/\D/g, '').slice(0, 6); drawDots();
+  if (f.value.length === 6 && pinScreen.done) { const v = f.value; f.disabled = true; await pinScreen.done(v); f.disabled = false; f.value = ''; drawDots(); if (!$('pin').hidden) f.focus() }
+});
+$('pinbox').addEventListener('click', () => pinField().focus());
+function pinSetup() {
+  pinScreen('Choose a 6-digit PIN', 'You’ll use it to open the app on this phone. Your passphrase isn’t needed again here.', async first => {
+    if (/^(\d)\1{5}$/.test(first) || '0123456789'.includes(first) || '9876543210'.includes(first)) { $('pinerr').textContent = 'Too easy to guess. Try another PIN.'; return }
+    pinScreen('Enter the PIN again', 'To make sure it’s right.', async second => {
+      if (second !== first) { $('pinerr').textContent = ''; pinSetup(); $('pinerr').textContent = 'The PINs didn’t match. Start again.'; return }
+      $('pinnote').textContent = 'Saving…'; await savePin(first, PENDING); PENDING = null; start();
+    });
+  });
+}
+function pinLock() {
+  pinScreen('Enter your PIN', '', async pin => {
+    $('pinnote').textContent = 'Checking…';
+    let k;
+    try { k = await openPin(pin) } catch (e) {
+      const fails = ((await kvGet('pinfails')) || 0) + 1; await kvSet('pinfails', fails); $('pinnote').textContent = '';
+      if (fails >= PIN_TRIES) { await forget(); screen('lock'); $('lockerr').textContent = `Wrong PIN ${PIN_TRIES} times, so this phone forgot the key. Enter your passphrase.`; return }
+      $('pinerr').textContent = `Wrong PIN. ${PIN_TRIES - fails} tr${PIN_TRIES - fails === 1 ? 'y' : 'ies'} left before the passphrase is needed.`; return;
+    }
+    await kvSet('pinfails', 0);
+    try { INDEX = await getIndex(k); KEY = k; $('pinnote').textContent = ''; start() }
+    catch (e) {
+      $('pinnote').textContent = '';
+      if (e.name === 'OperationError') { await forget(); screen('lock'); $('lockerr').textContent = 'Your passphrase no longer opens any trips. Enter a current passphrase.'; return }
+      $('pinerr').textContent = 'Couldn’t load: ' + e.message;
+    }
+  });
+}
+$('pinforgot').onclick = async () => { await forget(); screen('lock'); $('lockerr').textContent = 'Enter your passphrase, then choose a new PIN.'; $('pass').focus() };
+// ask for the PIN again after the app has been in the background for 5 minutes
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden) { hiddenAt = Date.now(); return }
+  if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60e3 && await kvGet('pin')) { KEY = null; pinLock() }
+});
+$('lockbtn').onclick = async () => { await forget(); location.hash = ''; screen('lock') };
 $('refresh').onclick = async () => {
   const btn = $('refresh'); btn.disabled = true; toast('Downloading the latest version…');
   try {
