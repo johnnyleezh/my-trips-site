@@ -55,7 +55,7 @@ async function saveNoPin(key) {
   await kvSet('key', key); await kvSet('nopin', true); await kvDel('pin'); await kvDel('pinfails');
   await kvDel('up'); PINK = UP = null; if (keep) await upStore(keep);
 }
-async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); await kvDel('up'); await kvDel('upk'); await clearPhotoCache(); KEY = INDEX = TRIP = PINK = UP = null; PENDING = RAW = null }
+async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); await kvDel('up'); await kvDel('upk'); await clearPhotoCache(); KEY = INDEX = TRIP = PINK = UP = null; PENDING = RAW = null; TRIPMEM.clear() }
 // cached gallery lists and previews ('gl:', 'th:') are removed with the key
 const clearPhotoCache = () => kv('readwrite', s => s.getAllKeys()).then(ks => kv('readwrite', s => (ks || []).forEach(k => /^(gl|th):/.test(k) && s.delete(k)))).catch(() => {});
 let PENDING = null; // raw key bits waiting for a PIN to be chosen
@@ -73,10 +73,17 @@ async function getIndex(key = KEY) {
   for (const s of (await r.json()).slots) { try { return await open(key, b64(s)) } catch (e) {} }
   const err = new Error('wrong passphrase'); err.name = 'OperationError'; throw err;
 }
+// decrypted trips of this session (memory only), so going back to a trip opens it at once
+const TRIPMEM = new Map();
 async function getTrip(id) {
   const meta = INDEX.trips.find(t => t.id === id); if (!meta) throw new Error('no trip');
+  const m = TRIPMEM.get(id); if (m && m.k === meta.key) return m.trip;
   const key = await crypto.subtle.importKey('raw', b64(meta.key), 'AES-GCM', false, ['decrypt']);
-  return open(key, await getBytes('trips/' + id + '.bin'));
+  // the service worker answers from the saved copy at once; if that copy is from an older build
+  // (trip keys change on every build), it won't open, so fetch the current one from the site
+  let trip; try { trip = await open(key, await getBytes('trips/' + id + '.bin')) }
+  catch (e) { trip = await open(key, await getBytes('trips/' + id + '.bin?fresh=' + Date.now())) }
+  TRIPMEM.set(id, { k: meta.key, trip }); return trip;
 }
 
 /* ---------- time helpers in the trip's own time zone ---------- */
@@ -244,7 +251,7 @@ $('refresh').onclick = async () => {
 };
 $('backbtn').onclick = () => { location.hash = '#/' };
 
-const lockMem = () => { KEY = PINK = UP = null; $('lb').classList.remove('on') };
+const lockMem = () => { KEY = PINK = UP = null; TRIPMEM.clear(); $('lb').classList.remove('on') };
 let started = false;
 /* ---------- PIN lock for everyone ----------
    The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
