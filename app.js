@@ -20,6 +20,7 @@ const kvDel = k => kv('readwrite', s => s.delete(k)).catch(() => null);
 
 /* ---------- crypto: PBKDF2-SHA256 -> AES-256-GCM; file = 12-byte IV + ciphertext ---------- */
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let PINK = null, UP = null; // PIN key (memory only, while unlocked) and the opened backup settings
 let KEY = null, SITE = null, INDEX = null, TRIP = null, TRIP_ID = null;
 async function site() { if (!SITE) { const r = await fetch('site.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('site'); SITE = await r.json() } return SITE }
 const PIN_ITER = 600000, PIN_TRIES = 5;
@@ -37,17 +38,24 @@ async function pinKey(pin, salt, iter) {
 // the saved passphrase key, encrypted with the PIN; only this sealed copy is stored on the phone
 async function savePin(pin, raw) {
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await pinKey(pin, salt, PIN_ITER), raw));
+  const pk = await pinKey(pin, salt, PIN_ITER), keep = await upLoad(); // photo backup settings move to the new PIN
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pk, raw));
   await kvSet('pin', { v: 1, salt, iv, ct, iter: PIN_ITER }); await kvSet('pinfails', 0); await kvDel('key'); await kvDel('nopin');
+  await kvDel('up'); await kvDel('upk'); PINK = pk; UP = null; if (keep) await upStore(keep);
 }
 async function openPin(pin) {
   const rec = await kvGet('pin'); if (!rec) throw new Error('no pin');
-  const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, await pinKey(pin, rec.salt, rec.iter), rec.ct));
-  RAW = raw; return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
+  const pk = await pinKey(pin, rec.salt, rec.iter);
+  const raw = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, pk, rec.ct));
+  RAW = raw; PINK = pk; return crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['decrypt']);
 }
 // PIN off (owner only): the decrypt-only key is saved as is, so the app opens without a PIN
-async function saveNoPin(key) { await kvSet('key', key); await kvSet('nopin', true); await kvDel('pin'); await kvDel('pinfails') }
-async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); KEY = INDEX = TRIP = null; PENDING = RAW = null }
+async function saveNoPin(key) {
+  const keep = await upLoad();
+  await kvSet('key', key); await kvSet('nopin', true); await kvDel('pin'); await kvDel('pinfails');
+  await kvDel('up'); PINK = UP = null; if (keep) await upStore(keep);
+}
+async function forget() { await kvDel('pin'); await kvDel('pinfails'); await kvDel('key'); await kvDel('nopin'); await kvDel('up'); await kvDel('upk'); KEY = INDEX = TRIP = PINK = UP = null; PENDING = RAW = null }
 let PENDING = null; // raw key bits waiting for a PIN to be chosen
 let RAW = null; // raw key bits of this session (memory only), so the owner can turn the PIN back on
 
@@ -190,7 +198,7 @@ $('pinforgot').onclick = async () => { await forget(); screen('lock'); $('locker
 let hiddenAt = 0;
 document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { hiddenAt = Date.now(); return }
-  if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60e3 && await kvGet('pin')) { KEY = null; pinLock() }
+  if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60e3 && await kvGet('pin')) { lockMem(); pinLock() }
 });
 function sheet(open) { $('sheet').hidden = !open; delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone'; if (open) { kvGet('pin').then(r => { $('locknow').hidden = !r; pinToggleText(!!r) }); ($('locknow').hidden ? $('lockbtn') : $('locknow')).focus() } else $('menubtn').focus() }
 function pinToggleText(on) {
@@ -200,7 +208,7 @@ function pinToggleText(on) {
 }
 $('menubtn').onclick = () => sheet(true);
 $('sheet').addEventListener('click', e => { if (e.target.closest('[data-close]')) sheet(false) });
-$('locknow').onclick = () => { sheet(false); KEY = null; pinLock() };
+$('locknow').onclick = () => { sheet(false); lockMem(); pinLock() };
 $('lockbtn').onclick = async () => {
   if ($('lockbtn').dataset.sure !== '1') { $('lockbtn').dataset.sure = '1'; $('lockbtn').querySelector('b').textContent = 'Tap again to forget this phone'; return }
   delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone';
@@ -228,9 +236,10 @@ $('refresh').onclick = async () => {
 };
 $('backbtn').onclick = () => { location.hash = '#/' };
 
+const lockMem = () => { KEY = PINK = UP = null; psheet(false) };
 let started = false;
 async function start() {
-  cacheAll();
+  cacheAll(); upRender(); pump();
   if (!started) { started = true; addEventListener('hashchange', route) }
   if (!location.hash || location.hash === '#') {
     // open straight into a trip that is happening now
@@ -373,11 +382,126 @@ document.addEventListener('click', async e => {
 });
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
+  if (e.key === 'Escape') { if (!$('psheet').hidden) psheet(false); $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
   if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on')) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
   }
+});
+
+/* ---------- photo backup: upload to a private GitHub repository (setup: docs/photo-backup.md) ----------
+   Photos wait in this phone's storage until they are uploaded, so they can be added offline.
+   The repository name and token are sealed with the PIN (or, with the PIN lock off, a key kept on this phone). */
+const te = new TextEncoder();
+const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
+const rnd = n => hex(crypto.getRandomValues(new Uint8Array(n)));
+const b64of = buf => { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s) };
+// one file = one commit, through the contents API (files up to 100 MB)
+async function ghPut(c, path, data, tries = 3) {
+  const r = await fetch(`https://api.github.com/repos/${c.repo}/contents/${path.split('/').map(encodeURIComponent).join('/')}`, { method: 'PUT', cache: 'no-store',
+    headers: { authorization: 'Bearer ' + c.token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'Photo backup: ' + path.split('/').pop(), content: typeof data === 'string' ? btoa(data) : b64of(data) }) });
+  if (r.ok) return;
+  const t = await r.text().catch(() => ''); let m = ''; try { m = JSON.parse(t).message || '' } catch (e) {}
+  if (r.status === 422 && /sha/i.test(m)) return; // already there: an earlier try went through but its answer was lost
+  if (r.status === 409 && tries > 1) { await new Promise(res => setTimeout(res, 1500)); return ghPut(c, path, data, tries - 1) } // another upload moved the branch
+  const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e;
+}
+const upWhy = e => e.status === 401 ? 'The token is wrong or has expired. Make a new one and enter it in Change repository.'
+  : e.status === 403 || e.status === 404 ? 'This token can’t write to that repository. Check the name, and that the token has Contents: Read and write on it.'
+  : e.status === 413 ? 'That photo is too big for GitHub (100 MB per file).'
+  : e.name === 'TypeError' ? 'Couldn’t reach GitHub: offline, or blocked on this network (turn on the VPN or use roaming data).'
+  : 'Upload failed: ' + e.message;
+
+// what seals the settings: the PIN key, or with the PIN lock off a key that never leaves this phone
+// (non-extractable, like the saved trip key in that mode)
+async function sealKey() {
+  if (PINK) return PINK; if (!KEY || !(await kvGet('nopin'))) return null;
+  let k = await kvGet('upk'); if (!k) { k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); await kv('readwrite', s => s.put(k, 'upk')) }
+  return k;
+}
+async function upLoad() {
+  if (UP) return UP; const sk = await sealKey(), rec = sk && await kvGet('up'); if (!rec) return null;
+  try { UP = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, sk, rec.ct))) } catch (e) { UP = null }
+  return UP;
+}
+async function upStore(c) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await sealKey(), te.encode(JSON.stringify(c))));
+  await kv('readwrite', s => s.put({ iv, ct }, 'up'));
+  UP = c;
+}
+
+// the queue: one record per photo ('q:<time>-<random>'), the photo's bytes included
+const qKeys = () => kv('readonly', s => s.getAllKeys()).then(a => (a || []).filter(k => String(k).startsWith('q:')).sort()).catch(() => []);
+function photoName(f, trip, tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(f.lastModified || Date.now())).map(x => [x.type, x.value]));
+  const safe = (f.name || 'photo.jpg').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-60);
+  return `photos/${trip}/${p.year}-${p.month}-${p.day}/${p.hour}${p.minute}${p.second}_${rnd(6)}_${safe}`;
+}
+async function addPhotos(files) {
+  if (!files.length) return;
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  const trip = TRIP && !$('tripview').hidden ? TRIP_ID : 'other', tz = trip !== 'other' ? TRIP.timezone : undefined;
+  let n = 0;
+  for (const f of files) {
+    if (f.size > 95e6) { toast((f.name || 'A photo') + ' is too big for GitHub'); continue }
+    try { const data = await f.arrayBuffer(); await kv('readwrite', s => s.put({ name: photoName(f, trip, tz), data, size: f.size }, 'q:' + Date.now().toString(36) + '-' + rnd(4))); n++ }
+    catch (e) { toast('Couldn’t keep ' + (f.name || 'a photo') + ': phone storage may be full'); break }
+  }
+  if (n) toast(`${n} photo${n > 1 ? 's' : ''} added`); await upRender(); pump();
+}
+let pumping = false;
+async function pump() {
+  if (pumping || !KEY) return; const c = await upLoad(); if (!c) return upRender();
+  pumping = true; let err = '';
+  try {
+    for (const k of await qKeys()) {
+      if (!KEY || UP !== c) break;
+      const it = await kvGet(k); if (!it) continue;
+      upRender('Uploading ' + it.name.split('/').pop().replace(/^\d+_[0-9a-f]+_/, '') + '…');
+      await ghPut(c, it.name, it.data);
+      await kvDel(k); await kvSet('upcount', ((await kvGet('upcount')) || 0) + 1);
+    }
+  } catch (e) { err = upWhy(e) }
+  pumping = false; await kvSet('uperr', err); upRender();
+}
+addEventListener('online', pump);
+setInterval(() => { if (KEY && !document.hidden) pump() }, 120000);
+
+async function upRender(busy) {
+  const waiting = (await qKeys()).length, done = (await kvGet('upcount')) || 0, err = !busy && (await kvGet('uperr')), set = !!(await kvGet('up'));
+  $('photobtn').querySelector('i').textContent = waiting || ''; $('photobtn').querySelector('i').hidden = !waiting;
+  if ($('psheet').hidden) return;
+  const pinned = !!(await kvGet('pin') || await kvGet('nopin'));
+  $('pstat').textContent = !pinned ? 'Backup needs the app to remember this phone: use Lock › Forget this phone, then unlock with “Remember on this phone” ticked. Photos you add now wait here.'
+    : busy || [waiting ? `${waiting} waiting on this phone` : 'Nothing waiting', `${done} uploaded from this phone`].join(' · ') + (set ? '' : '. Set up the repository to start uploading.');
+  $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned;
+  $('pset').querySelector('b').textContent = set ? 'Change repository' : 'Set up repository';
+}
+function psheet(open) {
+  $('psheet').hidden = !open; $('pform').hidden = true; $('pformerr').textContent = '';
+  if (open) { psheet.from = document.activeElement; upRender(); $('padd').focus() } else if (psheet.from && psheet.from.isConnected && !psheet.from.closest('[hidden]')) { psheet.from.focus(); psheet.from = null }
+}
+$('photobtn').onclick = () => psheet(true);
+$('photobtn2').onclick = () => psheet(true);
+$('psheet').addEventListener('click', e => { if (e.target.closest('[data-pclose]')) psheet(false) });
+$('padd').onclick = () => $('pfile').click();
+$('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
+$('pnow').onclick = () => { kvSet('uperr', ''); pump() };
+$('pset').onclick = async () => { const f = $('pform'), c = await upLoad(); f.hidden = !f.hidden; if (!f.hidden) { f.repo.value = c ? c.repo : f.repo.value || 'johnnyleezh/my-trips-photos'; f.token.value = ''; f.token.placeholder = c ? 'Unchanged' : 'github_pat_…'; f.repo.focus() } };
+$('pform').addEventListener('submit', async e => {
+  e.preventDefault(); const f = e.target, old = await upLoad();
+  const c = { repo: f.repo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$|\/$/g, ''), token: f.token.value.trim() || (old && old.token) || '' };
+  if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(c.repo)) { $('pformerr').textContent = 'Enter the repository as owner/name, e.g. johnnyleezh/my-trips-photos.'; return }
+  if (!c.token) { $('pformerr').textContent = 'Enter the token.'; return }
+  if (!(await sealKey())) { $('pformerr').textContent = 'Unlock first.'; return }
+  f.querySelector('button').disabled = true; $('pformerr').textContent = 'Testing an upload…';
+  try {
+    await ghPut(c, `photos/.setup-test/${new Date().toISOString().slice(0, 10)}_${rnd(6)}.txt`, 'Photo backup test from the trips app. Safe to delete.');
+    await upStore(c); await kvSet('uperr', ''); f.hidden = true; $('pformerr').textContent = ''; toast('Repository connected'); pump();
+  } catch (x) { $('pformerr').textContent = upWhy(x) }
+  f.querySelector('button').disabled = false; upRender();
 });
 
 boot();
