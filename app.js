@@ -1,0 +1,224 @@
+'use strict';
+(() => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+const zhOf = s => { const m = String(s).match(/\(([^)]*[\u4e00-\u9fff][^)]*)\)/); return m ? m[1] : '' };
+const ico = {
+  map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
+  show: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 10h10M7 14h6"/></svg>',
+  cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/></svg>',
+};
+
+/* ---------- storage of the unlocked key (non-extractable, this device only) ---------- */
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('trips', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) });
+async function kv(mode, fn) { const db = await idb(); return new Promise((res, rej) => { const tx = db.transaction('kv', mode); const st = tx.objectStore('kv'); const r = fn(st); tx.oncomplete = () => res(r && r.result); tx.onerror = () => rej(tx.error) }) }
+const kvGet = k => kv('readonly', s => s.get(k)).catch(() => null);
+const kvSet = (k, v) => kv('readwrite', s => s.put(v, k)).catch(() => null);
+const kvDel = k => kv('readwrite', s => s.delete(k)).catch(() => null);
+
+/* ---------- crypto: PBKDF2-SHA256 -> AES-256-GCM; file = 12-byte IV + ciphertext ---------- */
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+let KEY = null, SITE = null, INDEX = null, TRIP = null, TRIP_ID = null;
+async function site() { if (!SITE) { const r = await fetch('site.json', { cache: 'no-cache' }); if (!r.ok) throw new Error('site'); SITE = await r.json() } return SITE }
+async function derive(pass) {
+  const s = await site();
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass.normalize('NFC')), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: b64(s.salt), iterations: s.iter }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+}
+async function getEnc(path, key = KEY) {
+  const r = await fetch(path, { cache: 'no-cache' });
+  if (!r.ok) throw new Error('fetch ' + path + ' ' + r.status);
+  const buf = new Uint8Array(await r.arrayBuffer());
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(0, 12) }, key, buf.slice(12));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+
+/* ---------- time helpers in the trip's own time zone ---------- */
+function nowIn(tz) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, min: +p.hour * 60 + +p.minute };
+}
+const dayNum = iso => Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5;
+const fmtDay = iso => new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' });
+const startMin = r => { const m = r.time.match(/(\d{1,2}):(\d{2})/); if (!m) return null; return +m[1] * 60 + +m[2] + (r.nextDay ? 1440 : 0) };
+
+/* ---------- screens ---------- */
+function screen(name) { for (const s of ['lock', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name }
+
+async function boot() {
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  try { await site() } catch (e) { screen('lock'); $('lockerr').textContent = 'Can’t reach the site and nothing is saved offline yet. Connect once to set up.'; return }
+  const saved = await kvGet('key');
+  if (saved) { try { KEY = saved; INDEX = await getEnc('index.bin'); return start() } catch (e) { KEY = null } }
+  screen('lock'); $('pass').focus();
+}
+$('lockform').addEventListener('submit', async e => {
+  e.preventDefault(); const btn = $('unlock'); btn.disabled = true; $('lockerr').textContent = 'Unlocking…';
+  try {
+    const k = await derive($('pass').value);
+    INDEX = await getEnc('index.bin', k); KEY = k;
+    if ($('remember').checked) await kvSet('key', k);
+    $('pass').value = ''; $('lockerr').textContent = ''; start();
+  } catch (err) { $('lockerr').textContent = err.name === 'OperationError' ? 'Wrong passphrase.' : 'Couldn’t load: ' + err.message }
+  btn.disabled = false;
+});
+$('lockbtn').onclick = async () => { await kvDel('key'); KEY = INDEX = TRIP = null; location.hash = ''; screen('lock') };
+$('refresh').onclick = async () => { toast('Checking…'); try { INDEX = await getEnc('index.bin'); await cacheAll(); renderHome(); toast('Up to date') } catch (e) { toast('Offline: showing saved copy') } };
+$('backbtn').onclick = () => { location.hash = '#/' };
+
+let started = false;
+async function start() {
+  cacheAll();
+  if (!started) { started = true; addEventListener('hashchange', route) }
+  if (!location.hash || location.hash === '#') {
+    // open straight into a trip that is happening now
+    const live = INDEX.trips.find(t => { const n = nowIn(t.timezone).date; return n >= t.start && dayNum(n) <= dayNum(t.end) + 1 });
+    if (live) { location.replace('#/' + live.id); }
+  }
+  route();
+}
+async function cacheAll() {
+  // fetch every trip once so they all work offline (the service worker keeps the copies)
+  let ok = 0;
+  for (const t of INDEX.trips) { try { const r = await fetch('trips/' + t.id + '.bin', { cache: 'no-cache' }); if (r.ok) ok++ } catch (e) {} }
+  const o = $('offline'); if (o) o.textContent = ok === INDEX.trips.length ? `All ${ok} trip${ok > 1 ? 's' : ''} saved for offline use.` : 'Some trips aren’t saved offline yet: open this page once with a connection.';
+}
+
+function renderHome() {
+  const today = new Date().toISOString().slice(0, 10);
+  const trips = [...INDEX.trips].sort((a, b) => a.start.localeCompare(b.start));
+  const up = trips.filter(t => t.end >= today), past = trips.filter(t => t.end < today).reverse();
+  const card = t => { const d = dayNum(t.start) - dayNum(today); const when = d > 0 ? `In ${d} day${d > 1 ? 's' : ''}` : t.end >= today ? 'Happening now' : '';
+    return `<a class="trip" href="#/${esc(t.id)}" style="--c:${esc(t.accent || '#c4261a')}"><h2>${esc(t.title)}</h2><p>${esc(t.subtitle)}</p>${when ? `<p class="when">${when}</p>` : ''}</a>` };
+  $('triplist').innerHTML = (up.length ? up.map(card).join('') : '<p class="note">No upcoming trips.</p>') + (past.length ? '<h3>Past trips</h3>' + past.map(card).join('') : '');
+}
+
+async function route() {
+  if (!INDEX) return;
+  const h = location.hash.replace(/^#\/?/, '');
+  if (!h) { TRIP = null; document.documentElement.style.removeProperty('--accent'); screen('home'); renderHome(); return }
+  const [id, sub = ''] = h.split('/');
+  if (id !== TRIP_ID || !TRIP) {
+    const meta = INDEX.trips.find(t => t.id === id); if (!meta) { location.hash = '#/'; return }
+    try { TRIP = await getEnc('trips/' + id + '.bin'); TRIP_ID = id } catch (e) { toast('Couldn’t open that trip offline'); location.hash = '#/'; return }
+    openTrip();
+  }
+  showSub(sub);
+}
+
+/* ---------- one trip (ported from the original single-trip app) ---------- */
+let cur = 0, SHOWS = [], done = {}, timer = null;
+const D = () => TRIP.days;
+function regShow(big, sub, en) { SHOWS.push({ big, sub, en }); return SHOWS.length - 1 }
+const showBtns = i => `<button class="b" data-copy="${i}">${ico.copy}Copy</button><button class="b" data-show="${i}">${ico.show}Show staff</button>`;
+const ph = a => a && a.length ? `<button class="b" data-ph="${a.join(',')}">${ico.cam}${a.length > 1 ? a.length + ' photos' : 'Photo'}</button>` : '';
+function todayIdx() {
+  const n = nowIn(TRIP.timezone); const i = D().findIndex(d => d.date === n.date); if (i >= 0) return i;
+  const last = D()[D().length - 1]; return dayNum(n.date) === dayNum(last.date) + 1 && last.rows.some(r => r.nextDay) ? D().length - 1 : -1;
+}
+function nowRow(di) {
+  if (todayIdx() !== di) return -1; const n = nowIn(TRIP.timezone); const min = n.date === D()[di].date ? n.min : n.min + 1440;
+  let k = -1; D()[di].rows.forEach((r, i) => { const s = startMin(r); if (s != null && s <= min) k = i }); return k;
+}
+function rowHTML(r, i, now) {
+  const cls = [r.travel ? 'tr' : '', r.meal ? 'ml' : '', i === now ? 'now' : ''].join(' ');
+  const t = esc(r.time).replace(/–/, '<small>to ') + (r.time.includes('–') ? '</small>' : '');
+  let h = `<li class="${cls}" id="r${i}"><div class="t">${t}</div><div class="c">`;
+  if (i === now) h += '<span class="tag">Now</span>';
+  h += r.main.map(x => `<p>${md(x)}</p>`).join('');
+  if (r.eat) { const e = r.eat; h += `<div class="eat"><div class="eatl">Eat</div><p>${md(e.t)}</p>`;
+    if (e.dp) { const zh = e.dishes.map(zhOf).filter(Boolean); const k = regShow(e.dp, zh.join('\n'), e.t); h += `<div class="dp">${esc(e.dp)}</div><p class="note">Dianping name</p>`;
+      if (e.dishes.length) h += '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>';
+      h += e.notes.map(x => `<p class="note">${md(x)}</p>`).join(''); h += `<div class="btns">${showBtns(k)}</div>` }
+    else { if (e.dishes.length) h += '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>'; h += e.notes.map(x => `<p class="note">${md(x)}</p>`).join('') }
+    h += '</div>' }
+  if (r.amap || r.imgs) h += `<div class="btns">${r.amap ? `<a class="b map" href="${esc(r.amap)}">${ico.map}Open in Amap</a>` : ''}${ph(r.imgs)}</div>`;
+  return h + '</div></li>';
+}
+function renderStrip() { const ti = todayIdx(); $('strip').innerHTML = D().map((d, i) => `<button data-d="${i}" aria-current="${i === cur}" class="${i === ti ? 'today' : ''}"><span>${esc(d.dow)}</span><strong>${+d.date.slice(8)}</strong><em>${esc(d.short || d.city)}</em></button>`).join('') }
+function renderDay() {
+  const d = D()[cur], now = nowRow(cur);
+  $('day').innerHTML = `<div class="dayhead"><div><div class="city">${esc(fmtDay(d.date))} · ${esc(d.city)}</div><h2>${md(d.title)}</h2></div><div class="navbtns"><button id="pv" aria-label="Previous day">‹</button><button id="nx" aria-label="Next day">›</button></div></div><ol class="tl">${d.rows.map((r, i) => rowHTML(r, i, now)).join('')}</ol>`
+    + (d.photos && d.photos.length ? `<p class="photos">Photos: ${d.photos.map(p => `<a href="${esc(p.u)}" target="_blank" rel="noopener">${esc(p.n)}</a>`).join('')}</p>` : '');
+  $('pv').disabled = cur === 0; $('nx').disabled = cur === D().length - 1;
+  $('pv').onclick = () => go('day-' + D()[cur - 1].date); $('nx').onclick = () => go('day-' + D()[cur + 1].date);
+}
+function renderHeader() {
+  const n = nowIn(TRIP.timezone), ti = todayIdx(); const dd = dayNum(TRIP.start) - dayNum(n.date);
+  $('status').textContent = dd > 0 ? `${dd} day${dd > 1 ? 's' : ''} to go${TRIP.countdownNote ? ' · ' + TRIP.countdownNote : ''}` : ti >= 0 ? `Day ${ti + 1} of ${D().length} · ${fmtDay(D()[ti].date)}` : 'Trip complete';
+  const nc = $('nowcard'); if (ti < 0) { nc.innerHTML = ''; return }
+  const d = D()[ti], k = nowRow(ti); const nxt = d.rows[k + 1], cr = d.rows[k]; let h = '';
+  const lbl = r => esc((r.main[0] || (r.eat && r.eat.t) || '').replace(/\*\*/g, '')).slice(0, 140);
+  if (cr) h += `<small>Now · ${esc(cr.time)}</small><b>${lbl(cr)}</b>`;
+  if (nxt) h += `<small style="margin-top:8px">Next · ${esc(nxt.time)}</small><b>${lbl(nxt)}</b>`;
+  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(am)}">${ico.map}Open in Amap</a></div>`;
+  nc.innerHTML = h;
+}
+function renderStay() {
+  let h = '';
+  if (TRIP.hotels?.length) h += `<h3>Hotels</h3>` + TRIP.hotels.map(o => { const k = regShow(o.zh, o.az, o.n);
+    return `<div class="card"><h4>${esc(o.n)}</h4><div class="zh" style="font-size:18px;font-weight:700">${esc(o.zh)}</div><p class="zh" style="margin:2px 0">${esc(o.az)}</p><p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${esc(o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}</dl><div class="btns">${o.map ? `<a class="b map" href="${esc(o.map)}">${ico.map}Open in Amap</a>` : ''}${showBtns(k)}<button class="b" data-copy="${k}" data-what="az">${ico.copy}Copy address</button></div></div>` }).join('');
+  if (TRIP.flights?.length) h += `<h3>${esc(TRIP.flightsTitle || 'Flights')}</h3><div class="card">` + TRIP.flights.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span></span><span class="w">${esc(f.ref)}</span></div>`).join('') + `</div>`;
+  if (TRIP.trains?.length) h += `<h3>Trains</h3><div class="card">` + TRIP.trains.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span>${f.note ? `<br><span class="w">${esc(f.note)}</span>` : ''}</span><span></span></div>`).join('') + `</div>` + (TRIP.trainsNote ? `<p class="note">${esc(TRIP.trainsNote)}</p>` : '');
+  $('stay').innerHTML = h || '<p class="note">Nothing here yet.</p>';
+}
+function renderFood() {
+  let h = (TRIP.mustTry || []).map(m => `<h3>${esc(m.title)}</h3><div class="card">${m.zh ? `<div class="dp">${esc(m.zh)}</div>` : ''}<p class="note">${esc(m.note)}</p><div class="btns">${ph(m.imgs)}</div></div>`).join('');
+  if (TRIP.spice) h += `<h3>Spice level</h3><p class="note" style="margin-top:-4px">${esc(TRIP.spice.note)}</p><div class="spice">` + TRIP.spice.levels.map(x => `<button data-show="${regShow(x[0], '', x[1] + ' spice')}"><b>${esc(x[0])}</b>${esc(x[1])}</button>`).join('') + '</div>';
+  h += Object.entries(TRIP.food || {}).map(([city, rows]) => `<h3>${esc(city)}</h3><div class="food">` + rows.map(r => `<div class="fi"><b>${esc(r.name)}</b><span class="note">${esc(r.where)}${r.price && r.price !== '—' ? ' · ~¥' + esc(r.price) : ''}</span><div>${esc(r.order)}</div></div>`).join('') + '</div>').join('');
+  if (TRIP.foodNote) h += `<p class="note" style="margin-top:14px">${esc(TRIP.foodNote)}</p>`;
+  $('food').innerHTML = h || '<p class="note">Nothing here yet.</p>';
+}
+const todoKey = () => 'todo:' + TRIP_ID;
+function renderTodo() {
+  let g = null, h = '<h3>To-do</h3><div class="todo">';
+  (TRIP.todo || []).forEach((t, i) => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${i}" ${done[i] ? 'checked' : ''}><span>${esc(t.t)}</span></label>` });
+  $('todo').innerHTML = h + '</div><p class="note">Ticks are saved on this phone only.</p>';
+}
+$('todo').addEventListener('change', e => { const i = e.target.dataset.i; if (i == null) return; done[i] = e.target.checked; try { localStorage.setItem(todoKey(), JSON.stringify(done)) } catch (x) {} });
+
+function openTrip() {
+  SHOWS = []; document.documentElement.style.setProperty('--accent', TRIP.accent || '#c4261a');
+  document.title = TRIP.title; $('ttitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
+  $('tfoot').textContent = [TRIP.source, TRIP.timezoneNote].filter(Boolean).join(' ');
+  try { done = JSON.parse(localStorage.getItem(todoKey()) || '{}') } catch (e) { done = {} }
+  const ti = todayIdx(); cur = ti >= 0 ? ti : 0; route.did = 0;
+  renderHeader(); renderStay(); renderFood(); renderTodo();
+  clearInterval(timer); timer = setInterval(() => { if (!TRIP || $('tripview').hidden) return; renderHeader(); if ($('plan').classList.contains('on') && todayIdx() === cur) renderDay() }, 60000);
+  screen('tripview');
+}
+function go(sub) { const h = '#/' + TRIP_ID + '/' + sub; if (location.hash !== h) history.replaceState(null, '', h); showSub(sub) }
+function showSub(h) {
+  let t = 'plan'; const m = h.match(/^day-(\d{4}-\d{2}-\d{2})$/);
+  if (m) { const i = D().findIndex(d => d.date === m[1]); if (i >= 0) cur = i } else if (['stay', 'food', 'todo'].includes(h)) t = h;
+  document.body.dataset.t = t; document.querySelectorAll('#tripview main section').forEach(s => s.classList.toggle('on', s.id === t));
+  document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.t === t));
+  $('strip').style.display = t === 'plan' ? '' : 'none';
+  if (t === 'plan') { renderStrip(); renderDay(); const sb = $('strip').querySelector('[aria-current=true]'); sb && sb.scrollIntoView({ inline: 'center', block: 'nearest' }); const nr = document.querySelector('.tl .now'); nr && !route.did && (route.did = 1, nr.scrollIntoView({ block: 'center' })) }
+}
+
+/* ---------- shared UI ---------- */
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 1600) }
+document.addEventListener('click', async e => {
+  const P = e.target.closest('[data-ph]');
+  if (P) { const a = P.dataset.ph.split(','); $('lbs').innerHTML = a.map((k, i) => `<figure><img src="${TRIP.imgs[k]}" alt="Photo ${i + 1} of ${a.length}">${a.length > 1 ? `<figcaption>${i + 1} / ${a.length}${i < a.length - 1 ? ' · swipe →' : ''}</figcaption>` : ''}</figure>`).join(''); $('lb').classList.add('on'); $('lbs').scrollLeft = 0; $('lbx').focus(); return }
+  if (e.target.closest('#lbx')) { $('lb').classList.remove('on'); return }
+  const c = e.target.closest('[data-copy]'), s = e.target.closest('[data-show]'), d = e.target.closest('[data-d]'), tb = e.target.closest('#tabs [data-t]');
+  if (c) { const o = SHOWS[c.dataset.copy]; const txt = c.dataset.what === 'az' ? o.sub : o.big; try { await navigator.clipboard.writeText(txt); toast('Copied ' + txt) } catch (x) { toast('Copy not allowed here') } }
+  if (s) { const o = SHOWS[s.dataset.show]; $('shb').textContent = o.big; $('shs').textContent = o.sub; $('she').textContent = o.en; $('show').classList.add('on'); $('shx').focus() }
+  if (d) go('day-' + D()[+d.dataset.d].date);
+  if (tb) go(tb.dataset.t === 'plan' ? 'day-' + D()[cur].date : tb.dataset.t);
+});
+$('shx').onclick = () => $('show').classList.remove('on');
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on') }
+  if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on')) {
+    if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
+    if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
+  }
+});
+
+boot();
+})();
