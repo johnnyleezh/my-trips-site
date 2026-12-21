@@ -263,9 +263,11 @@ async function pinEveryoneSave(v) {
   let sha, cur = {};
   try { const j = await ghGet(c, SETTINGS); sha = j.sha; cur = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\s/g, ''))))) } catch (e) { if (e.status !== 404) throw e }
   if (v === null) delete cur.pin; else cur.pin = v;
-  await ghJson(`https://api.github.com/repos/${c.repo}/${SETTINGS}`, c, { method: 'PUT', body: JSON.stringify({ message: 'Settings: PIN lock ' + (v === null ? 'chosen on each phone' : (v ? 'on' : 'off') + ' for everyone'), content: btoa(JSON.stringify(cur, null, 2) + '\n'), ...(sha && { sha }) }) });
+  try { await ghJson(`https://api.github.com/repos/${c.repo}/${SETTINGS}`, c, { method: 'PUT', body: JSON.stringify({ message: 'Settings: PIN lock ' + (v === null ? 'chosen on each phone' : (v ? 'on' : 'off') + ' for everyone'), content: btoa(JSON.stringify(cur, null, 2) + '\n'), ...(sha && { sha }) }) }) }
+  catch (e) { e.step = 'save'; throw e }
   // publish, so every passphrase gets the new setting
-  await ghJson(`https://api.github.com/repos/${ctl.repo}/actions/workflows/${ctl.workflow}/dispatches`, ctl, { method: 'POST', body: JSON.stringify({ ref: ctl.ref }) });
+  try { await ghJson(`https://api.github.com/repos/${ctl.repo}/actions/workflows/${ctl.workflow}/dispatches`, ctl, { method: 'POST', body: JSON.stringify({ ref: ctl.ref }) }) }
+  catch (e) { e.step = 'publish'; throw e }
   await kvSet('pinsent', { v, at: Date.now() });
 }
 async function pinAllDraw() {
@@ -286,7 +288,12 @@ $('pinall').addEventListener('click', async e => {
   const b = e.target.closest('[data-v]'); if (!b || b.disabled || b.getAttribute('aria-pressed') === 'true') return;
   const v = { each: null, off: false, on: true }[b.dataset.v];
   const save = async () => {
-    try { await pinEveryoneSave(v) } catch (err) { toast(err.name === 'TypeError' ? 'Couldn’t reach GitHub: try again with a connection (VPN in China).' : err.status === 401 || err.status === 403 || err.status === 404 ? 'GitHub refused: check the PHOTO_TOKEN and ADMIN_TOKEN secrets (' + err.message + ').' : 'Couldn’t save: ' + err.message); return false }
+    try { await pinEveryoneSave(v) } catch (err) {
+      const refused = err.status === 401 || err.status === 403 || err.status === 404;
+      toast(err.name === 'TypeError' ? 'Couldn’t reach GitHub: try again with a connection (VPN in China).'
+        : err.step === 'publish' ? 'Saved, but couldn’t start publishing' + (refused ? ': ADMIN_TOKEN needs Actions: Read and write on my-trips' : '') + ` (${err.message}). It applies at the next publish.`
+        : refused ? `Couldn’t save: PHOTO_TOKEN can’t write to the photo repository (${err.message}).` : 'Couldn’t save: ' + err.message, 9000);
+      return false }
     // this phone applies it now; everyone else after the publish
     if (v === null) { delete INDEX.pin; delete INDEX.pinSrc } else { INDEX.pin = v; INDEX.pinSrc = 'app' }
     toast(v === null ? 'Saved: each phone decides. Publishing…' : `Saved: PIN ${v ? 'on' : 'off'} for everyone. Publishing…`); return true;
@@ -444,7 +451,7 @@ function showSub(h) {
 }
 
 /* ---------- shared UI ---------- */
-function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600) }
+function toast(m, ms = 2600) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms) }
 document.addEventListener('click', async e => {
   const P = e.target.closest('[data-ph]');
   if (P) { const a = P.dataset.ph.split(','); $('lbs').innerHTML = a.map((k, i) => `<figure><img src="${TRIP.imgs[k]}" alt="Photo ${i + 1} of ${a.length}">${a.length > 1 ? `<figcaption>${i + 1} / ${a.length}${i < a.length - 1 ? ' · swipe →' : ''}</figcaption>` : ''}</figure>`).join(''); $('lb').classList.add('on'); $('lbs').scrollLeft = 0; $('lbx').focus(); return }
