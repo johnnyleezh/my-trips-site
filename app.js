@@ -134,7 +134,7 @@ $('lockform').addEventListener('submit', async e => {
     INDEX = await getIndex(key); KEY = key; RAW = raw; $('lockcancel').hidden = true;
     $('pass').value = ''; $('lockerr').textContent = '';
     if (!$('remember').checked) start();
-    else if (await pinRuleNow() === false) { await saveNoPin(key); start() } // no PIN on any device of this passphrase
+    else if (pinRule() === false) { await saveNoPin(key); start() } // the admin turned the PIN lock off for everyone
     else { PENDING = raw; pinSetup() }
   } catch (err) { $('lockerr').textContent = err.name === 'OperationError' ? 'Wrong passphrase.' : 'Couldn’t load: ' + err.message }
   btn.disabled = false;
@@ -208,11 +208,10 @@ document.addEventListener('visibilitychange', async () => {
 function sheet(open) { $('sheet').hidden = !open; delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone'; if (open) { kvGet('pin').then(r => { $('locknow').hidden = !r; pinToggleText(!!r) }); ($('locknow').hidden ? $('lockbtn') : $('locknow')).focus() } else $('menubtn').focus() }
 async function pinToggleText(on) {
   const t = $('pintoggle'); t.hidden = !(INDEX && INDEX.admin && KEY);
-  const fixed = INDEX && typeof INDEX.pin === 'boolean', rule = INDEX && await pinRule();
-  pinAllDraw(rule, fixed);
-  if (typeof rule === 'boolean') { t.disabled = true; t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock: ' + (on ? 'on' : 'off'); t.querySelector('small').textContent = fixed ? 'Set for all your devices by "pin" in access.json. Remove it there to choose per phone.' : 'Set for all your devices below. Choose “Each phone” to set it here.'; return }
+  const rule = INDEX && pinRule(); pinAllDraw();
+  if (typeof rule === 'boolean') { t.disabled = true; t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock on this phone: ' + (on ? 'on' : 'off'); t.querySelector('small').textContent = INDEX.pinSrc === 'access' ? 'Set by "pin" in access.json. Remove it there to choose here.' : 'Set for everyone below. Choose “Each phone” to set it here.'; return }
   t.disabled = false;
-  t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock: ' + (on ? 'on' : 'off');
+  t.setAttribute('aria-checked', on); t.querySelector('b').textContent = 'PIN lock on this phone: ' + (on ? 'on' : 'off');
   t.querySelector('small').textContent = on ? 'Turn off to open the app on this phone without a PIN. Anyone holding the phone can then see your trips.' : 'Turn on to ask for a 6-digit PIN when the app opens and after 5 minutes away.';
 }
 $('menubtn').onclick = () => sheet(true);
@@ -247,75 +246,66 @@ $('backbtn').onclick = () => { location.hash = '#/' };
 
 const lockMem = () => { KEY = PINK = UP = null; $('lb').classList.remove('on') };
 let started = false;
-/* ---------- PIN lock for all devices of a passphrase ----------
-   "pin" in access.json (true/false) wins. Else, for the owner, settings.json in the photo backup repository
-   (written from the app under Lock › All my devices); the last copy read is kept on the phone for offline. */
-async function pinRule() {
-  if (typeof INDEX.pin === 'boolean') return INDEX.pin;
-  if (!INDEX.admin) return null;
-  const v = await kvGet('rpin'); return typeof v === 'boolean' ? v : null;
-}
-// on a new phone: read the shared setting before asking for a PIN (up to 5 s, else go by the saved copy)
-async function pinRuleNow() {
-  if (INDEX.admin && typeof INDEX.pin !== 'boolean') {
-    const v = await Promise.race([pinRemoteRead(), new Promise(r => setTimeout(r, 5000))]);
-    if (v !== undefined) await kvSet('rpin', v);
-  }
-  return pinRule();
-}
+/* ---------- PIN lock for everyone ----------
+   The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
+   backup repository and starts the Publish workflow, which seals the setting into every passphrase's slot
+   (INDEX.pin, INDEX.pinSrc 'app'). "pin" on an access.json entry overrides it (pinSrc 'access'). */
+const pinRule = () => typeof INDEX.pin === 'boolean' ? INDEX.pin : null;
 const SETTINGS = 'contents/settings.json';
-async function pinRemoteRead() { // -> true/false/null, or undefined when GitHub can't be reached
-  const c = INDEX && INDEX.admin && await upLoad(); if (!c) return undefined;
-  try { const v = JSON.parse(await (await ghGet(c, SETTINGS, true)).text()).pin; return typeof v === 'boolean' ? v : null }
-  catch (e) { return e.status === 404 ? null : undefined }
+async function ghJson(url, c, opt = {}) {
+  const r = await fetch(url, { cache: 'no-store', ...opt, headers: { authorization: 'Bearer ' + c.token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', ...(opt.body && { 'content-type': 'application/json' }) } });
+  if (!r.ok) { let m = ''; try { m = (await r.json()).message || '' } catch (e) {} const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e }
+  return r.status === 204 ? null : r.json().catch(() => null);
 }
-async function pinRemoteWrite(v) {
-  const c = await upLoad(); if (!c) throw new Error('Set up photo backup first: the setting is saved in its repository.');
+async function pinEveryoneSave(v) {
+  const c = await upLoad(), ctl = INDEX.control;
+  if (!c || !ctl) throw new Error('not set up');
   let sha, cur = {};
   try { const j = await ghGet(c, SETTINGS); sha = j.sha; cur = JSON.parse(decodeURIComponent(escape(atob(j.content.replace(/\s/g, ''))))) } catch (e) { if (e.status !== 404) throw e }
   if (v === null) delete cur.pin; else cur.pin = v;
-  const r = await fetch(`https://api.github.com/repos/${c.repo}/${SETTINGS}`, { method: 'PUT', cache: 'no-store',
-    headers: { authorization: 'Bearer ' + c.token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
-    body: JSON.stringify({ message: 'Settings: PIN lock ' + (v === null ? 'chosen on each phone' : (v ? 'on' : 'off') + ' for all devices'), content: btoa(JSON.stringify(cur, null, 2) + '\n'), ...(sha && { sha }) }) });
-  if (!r.ok) { let m = ''; try { m = (await r.json()).message || '' } catch (e) {} const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e }
-  await kvSet('rpin', v);
+  await ghJson(`https://api.github.com/repos/${c.repo}/${SETTINGS}`, c, { method: 'PUT', body: JSON.stringify({ message: 'Settings: PIN lock ' + (v === null ? 'chosen on each phone' : (v ? 'on' : 'off') + ' for everyone'), content: btoa(JSON.stringify(cur, null, 2) + '\n'), ...(sha && { sha }) }) });
+  // publish, so every passphrase gets the new setting
+  await ghJson(`https://api.github.com/repos/${ctl.repo}/actions/workflows/${ctl.workflow}/dispatches`, ctl, { method: 'POST', body: JSON.stringify({ ref: ctl.ref }) });
+  await kvSet('pinsent', { v, at: Date.now() });
 }
-// read the shared setting in the background; if it changed, apply it now
-async function pinSync() {
-  if (!INDEX || !INDEX.admin || typeof INDEX.pin === 'boolean') return;
-  const v = await pinRemoteRead(); if (v === undefined) return;
-  const old = await kvGet('rpin'); if ((typeof old === 'boolean' ? old : null) === v) return;
-  await kvSet('rpin', v); if (KEY) await pinPolicy();
-}
-function pinAllDraw(rule, fixed) {
-  const row = $('pinall'); row.hidden = !(INDEX && INDEX.admin && KEY && !fixed && (INDEX.photos || UP));
-  const cur = rule === true ? 'on' : rule === false ? 'off' : 'each';
-  for (const b of row.querySelectorAll('[data-v]')) b.setAttribute('aria-pressed', b.dataset.v === cur);
-  $('pinallnote').textContent = cur === 'each' ? 'Each phone uses its own switch above.' : `PIN ${cur} on every phone opened with your passphrase, the next time it opens with a connection to GitHub.`;
+async function pinAllDraw() {
+  const row = $('pinall'), ready = INDEX && INDEX.admin && KEY && INDEX.pinSrc !== 'access';
+  row.hidden = !ready; if (!ready) return;
+  const can = !!(INDEX.control && (INDEX.photos || UP));
+  const sent = await kvGet('pinsent'), live = pinRule();
+  // just saved: the publish takes a minute or two (this phone already uses the new setting)
+  const pending = sent && Date.now() - sent.at < 3 * 60e3 ? sent.v : sent && Date.now() - sent.at < 15 * 60e3 && sent.v !== live ? sent.v : undefined;
+  const cur = v => v === true ? 'on' : v === false ? 'off' : 'each';
+  for (const b of row.querySelectorAll('[data-v]')) { b.setAttribute('aria-pressed', b.dataset.v === cur(pending !== undefined ? pending : live)); b.disabled = !can }
+  $('pinallnote').textContent = !can ? 'To change this from the app, add the ADMIN_TOKEN secret (see README).'
+    : pending !== undefined ? `Saved (PIN ${cur(pending) === 'each' ? 'chosen on each phone' : cur(pending)}). Publishing: other phones get it in a minute or two, the next time their app opens.`
+    : live === null ? 'Each phone decides. Other people are asked for a PIN; you use the switch above.'
+    : `PIN ${cur(live)} on every phone, for every passphrase.`;
 }
 $('pinall').addEventListener('click', async e => {
-  const b = e.target.closest('[data-v]'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
+  const b = e.target.closest('[data-v]'); if (!b || b.disabled || b.getAttribute('aria-pressed') === 'true') return;
   const v = { each: null, off: false, on: true }[b.dataset.v];
   const save = async () => {
-    try { await pinRemoteWrite(v) } catch (err) { toast(err.name === 'TypeError' ? 'Couldn’t reach GitHub: try again with a connection (VPN in China).' : 'Couldn’t save: ' + err.message); return false }
-    toast(v === null ? 'Each phone now chooses its own PIN lock' : `PIN lock ${v ? 'on' : 'off'} on all your devices`); return true;
+    try { await pinEveryoneSave(v) } catch (err) { toast(err.name === 'TypeError' ? 'Couldn’t reach GitHub: try again with a connection (VPN in China).' : err.status === 401 || err.status === 403 || err.status === 404 ? 'GitHub refused: check the PHOTO_TOKEN and ADMIN_TOKEN secrets (' + err.message + ').' : 'Couldn’t save: ' + err.message); return false }
+    // this phone applies it now; everyone else after the publish
+    if (v === null) { delete INDEX.pin; delete INDEX.pinSrc } else { INDEX.pin = v; INDEX.pinSrc = 'app' }
+    toast(v === null ? 'Saved: each phone decides. Publishing…' : `Saved: PIN ${v ? 'on' : 'off'} for everyone. Publishing…`); return true;
   };
   if (v === false && await kvGet('pin')) { // turning it off: ask this phone's PIN first
     sheet(false);
-    return pinScreen('Enter your PIN', 'To turn the PIN lock off on all your devices.', async pin => {
+    return pinScreen('Enter your PIN', 'To turn the PIN lock off for everyone.', async pin => {
       const k = await checkPin(pin); if (!k) return;
       await save(); start();
     }, () => start());
   }
-  b.disabled = true; const ok = await save(); b.disabled = false;
-  if (ok) { sheet(false); start() }
+  { b.disabled = true; const ok = await save(); b.disabled = false; if (ok) { sheet(false); start() } else pinAllDraw() }
 });
 async function pinPolicy() {
-  const rule = await pinRule();
-  if (rule === false && KEY && await kvGet('pin')) { await saveNoPin(KEY); toast('PIN lock turned off for all your devices') }
+  const rule = pinRule();
+  if (rule === false && KEY && await kvGet('pin')) { await saveNoPin(KEY); toast('The PIN lock is now off on this phone') }
   if (rule === true && await kvGet('nopin')) {
-    if (RAW) { PENDING = RAW; pinSetup(); $('pinnote').textContent = 'The PIN lock was turned on for all your devices. Choose a PIN for this phone.'; return false }
-    const m = 'The PIN lock was turned on for all your devices. Enter your passphrase, then choose a PIN.';
+    if (RAW) { PENDING = RAW; pinSetup(); $('pinnote').textContent = 'The PIN lock was turned on. Choose a PIN for this phone.'; return false }
+    const m = 'The PIN lock was turned on. Enter your passphrase, then choose a PIN.';
     try { sessionStorage.setItem('lockmsg', m) } catch (e) {} // kept if the app reloads for an update
     await forget(); location.hash = ''; screen('lock'); $('lockerr').textContent = m; $('pass').focus(); return false;
   }
@@ -323,7 +313,7 @@ async function pinPolicy() {
 }
 async function start() {
   if (!(await pinPolicy())) return;
-  pinSync(); cacheAll(); upRender(); pump();
+  cacheAll(); upRender(); pump();
   if (!started) { started = true; addEventListener('hashchange', route) }
   if (!location.hash || location.hash === '#') {
     // open straight into a trip that is happening now
