@@ -34,7 +34,7 @@
 
 <!-- Trip list -->
 <div id="home" class="screen" hidden>
-  <header><div class="wrap" style="padding-bottom:40px">
+  <header><button class="hdrbtn" id="menubtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>Lock</button><div class="wrap" style="padding-bottom:40px">
     <p class="clock" id="homeclock"></p><p>Your trips</p><h1>Trips</h1>
   </div>
   <svg class="hills" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 52 C40 30 70 34 100 44 C130 22 170 18 200 40 C230 28 260 30 290 44 C320 26 360 24 400 38 V70 H0Z" fill="rgba(0,0,0,.18)"/><path d="M0 60 C50 46 90 50 130 58 C170 44 220 42 260 56 C300 46 350 48 400 54 V70 H0Z" fill="var(--bg)"/></svg>
@@ -42,13 +42,13 @@
   <main class="wrap">
     <div class="trips" id="triplist"></div>
     <p id="offline"></p>
-    <div class="homefoot"><button class="b" id="refresh">Check for updates &amp; clear cache</button><button class="b" id="lockbtn">Forget passphrase &amp; PIN on this phone</button></div>
+    <div class="homefoot"><button class="b" id="refresh">Check for updates &amp; clear cache</button></div>
   </main>
 </div>
 
 <!-- One trip -->
 <div id="tripview" class="screen" hidden>
-<header><button id="backbtn">All trips</button><div class="wrap hpad">
+<header><button class="hdrbtn" id="backbtn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>All trips</button><div class="wrap hpad">
 <p class="clock" id="clock"></p>
 <p id="status">Your trip</p>
 <h1 id="ttitle"></h1>
@@ -75,6 +75,14 @@
 
 <div id="show" role="dialog" aria-modal="true" aria-label="Show to staff"><button id="shx" aria-label="Close">×</button><div class="big" id="shb"></div><div class="sub" id="shs"></div><div class="en" id="she"></div></div>
 <div id="lb" role="dialog" aria-modal="true" aria-label="Photos"><button id="lbx" aria-label="Close">×</button><div id="lbs"></div></div>
+<div id="sheet" hidden><div class="scrim" data-close></div>
+<div class="panel" role="dialog" aria-modal="true" aria-labelledby="sheettitle">
+  <div class="grab" aria-hidden="true"></div>
+  <h2 id="sheettitle">Lock options</h2>
+  <button class="opt" id="locknow"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg></span><span><b>Lock now</b><small>Close your trips now. Your PIN opens them again.</small></span></button>
+  <button class="opt danger" id="lockbtn"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></span><span><b>Forget this phone</b><small>Removes the saved key and PIN. You’ll need your passphrase to open the app again. Checklist ticks are kept.</small></span></button>
+  <button class="cancel" data-close>Cancel</button>
+</div></div>
 <div id="toast" role="status"></div>
 <script src="app.js"></script>
 </body></html>

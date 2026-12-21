@@ -165,7 +165,15 @@ document.addEventListener('visibilitychange', async () => {
   if (document.hidden) { hiddenAt = Date.now(); return }
   if (KEY && hiddenAt && Date.now() - hiddenAt > 5 * 60e3 && await kvGet('pin')) { KEY = null; pinLock() }
 });
-$('lockbtn').onclick = async () => { await forget(); location.hash = ''; screen('lock') };
+function sheet(open) { $('sheet').hidden = !open; delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone'; if (open) { kvGet('pin').then(r => { $('locknow').hidden = !r }); ($('locknow').hidden ? $('lockbtn') : $('locknow')).focus() } else $('menubtn').focus() }
+$('menubtn').onclick = () => sheet(true);
+$('sheet').addEventListener('click', e => { if (e.target.closest('[data-close]')) sheet(false) });
+$('locknow').onclick = () => { sheet(false); KEY = null; pinLock() };
+$('lockbtn').onclick = async () => {
+  if ($('lockbtn').dataset.sure !== '1') { $('lockbtn').dataset.sure = '1'; $('lockbtn').querySelector('b').textContent = 'Tap again to forget this phone'; return }
+  delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone';
+  sheet(false); await forget(); location.hash = ''; screen('lock'); $('lockerr').textContent = 'This phone has forgotten the key and PIN.';
+};
 $('refresh').onclick = async () => {
   const btn = $('refresh'); btn.disabled = true; toast('Downloading the latest version…');
   try {
@@ -333,7 +341,7 @@ document.addEventListener('click', async e => {
 });
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on') }
+  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
   if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on')) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
