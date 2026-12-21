@@ -38,7 +38,7 @@ async function pinKey(pin, salt, iter) {
 // the saved passphrase key, encrypted with the PIN; only this sealed copy is stored on the phone
 async function savePin(pin, raw) {
   const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12));
-  const pk = await pinKey(pin, salt, PIN_ITER), keep = await upLoad(); // photo backup settings move to the new PIN
+  const pk = await pinKey(pin, salt, PIN_ITER), keep = await upStored(); // photo backup settings move to the new PIN
   const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, pk, raw));
   await kvSet('pin', { v: 1, salt, iv, ct, iter: PIN_ITER }); await kvSet('pinfails', 0); await kvDel('key'); await kvDel('nopin');
   await kvDel('up'); await kvDel('upk'); PINK = pk; UP = null; if (keep) await upStore(keep);
@@ -51,7 +51,7 @@ async function openPin(pin) {
 }
 // PIN off (owner only): the decrypt-only key is saved as is, so the app opens without a PIN
 async function saveNoPin(key) {
-  const keep = await upLoad();
+  const keep = await upStored();
   await kvSet('key', key); await kvSet('nopin', true); await kvDel('pin'); await kvDel('pinfails');
   await kvDel('up'); PINK = UP = null; if (keep) await upStore(keep);
 }
@@ -407,7 +407,7 @@ async function ghPut(c, path, data, tries = 3) {
   if (r.status === 409 && tries > 1) { await new Promise(res => setTimeout(res, 1500)); return ghPut(c, path, data, tries - 1) } // another upload moved the branch
   const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e;
 }
-const upWhy = e => e.status === 401 ? 'The token is wrong or has expired. Make a new one and enter it in Change repository.'
+const upWhy = (e, c) => e.status === 401 ? 'The token is wrong or has expired. Make a new one and ' + (c && c.builtin ? 'save it as the PHOTO_TOKEN repository secret, publish, then Check for updates here.' : 'enter it in Change repository.')
   : e.status === 403 || e.status === 404 ? 'This token can’t write to that repository. Check the name, and that the token has Contents: Read and write on it.'
   : e.status === 413 ? 'That photo is too big for GitHub (100 MB per file).'
   : e.name === 'TypeError' ? 'Couldn’t reach GitHub: offline, or blocked on this network (turn on the VPN or use roaming data).'
@@ -420,8 +420,13 @@ async function sealKey() {
   let k = await kvGet('upk'); if (!k) { k = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); await kv('readwrite', s => s.put(k, 'upk')) }
   return k;
 }
+// the repository and token: built into the owner's passphrase (access.json "photos"), else typed on this phone
 async function upLoad() {
-  if (UP) return UP; const sk = await sealKey(), rec = sk && await kvGet('up'); if (!rec) return null;
+  if (UP) return UP; if (INDEX && INDEX.photos) return UP = { ...INDEX.photos, builtin: true };
+  return upStored();
+}
+async function upStored() {
+  const sk = await sealKey(), rec = sk && await kvGet('up'); if (!rec) return null;
   try { UP = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: rec.iv }, sk, rec.ct))) } catch (e) { UP = null }
   return UP;
 }
@@ -463,20 +468,20 @@ async function pump() {
       await ghPut(c, it.name, it.data);
       await kvDel(k); await kvSet('upcount', ((await kvGet('upcount')) || 0) + 1);
     }
-  } catch (e) { err = upWhy(e) }
+  } catch (e) { err = upWhy(e, c) }
   pumping = false; await kvSet('uperr', err); upRender();
 }
 addEventListener('online', pump);
 setInterval(() => { if (KEY && !document.hidden) pump() }, 120000);
 
 async function upRender(busy) {
-  const waiting = (await qKeys()).length, done = (await kvGet('upcount')) || 0, err = !busy && (await kvGet('uperr')), set = !!(await kvGet('up'));
+  const builtin = !!(INDEX && INDEX.photos), waiting = (await qKeys()).length, done = (await kvGet('upcount')) || 0, err = !busy && (await kvGet('uperr')), set = builtin || !!(await kvGet('up'));
   $('photobtn').querySelector('i').textContent = waiting || ''; $('photobtn').querySelector('i').hidden = !waiting;
   if ($('psheet').hidden) return;
-  const pinned = !!(await kvGet('pin') || await kvGet('nopin'));
+  const pinned = builtin || !!(await kvGet('pin') || await kvGet('nopin'));
   $('pstat').textContent = !pinned ? 'Backup needs the app to remember this phone: use Lock › Forget this phone, then unlock with “Remember on this phone” ticked. Photos you add now wait here.'
-    : busy || [waiting ? `${waiting} waiting on this phone` : 'Nothing waiting', `${done} uploaded from this phone`].join(' · ') + (set ? '' : '. Set up the repository to start uploading.');
-  $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned;
+    : busy || [waiting ? `${waiting} waiting on this phone` : 'Nothing waiting', `${done} uploaded from this phone`].join(' · ') + (set ? builtin ? `. Backing up to ${INDEX.photos.repo} (set by your passphrase).` : '' : '. Set up the repository to start uploading.');
+  $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned || builtin;
   $('pset').querySelector('b').textContent = set ? 'Change repository' : 'Set up repository';
 }
 function psheet(open) {
@@ -489,9 +494,9 @@ $('psheet').addEventListener('click', e => { if (e.target.closest('[data-pclose]
 $('padd').onclick = () => $('pfile').click();
 $('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
 $('pnow').onclick = () => { kvSet('uperr', ''); pump() };
-$('pset').onclick = async () => { const f = $('pform'), c = await upLoad(); f.hidden = !f.hidden; if (!f.hidden) { f.repo.value = c ? c.repo : f.repo.value || 'johnnyleezh/my-trips-photos'; f.token.value = ''; f.token.placeholder = c ? 'Unchanged' : 'github_pat_…'; f.repo.focus() } };
+$('pset').onclick = async () => { const f = $('pform'), c = await upStored(); f.hidden = !f.hidden; if (!f.hidden) { f.repo.value = c ? c.repo : f.repo.value || 'johnnyleezh/my-trips-photos'; f.token.value = ''; f.token.placeholder = c ? 'Unchanged' : 'github_pat_…'; f.repo.focus() } };
 $('pform').addEventListener('submit', async e => {
-  e.preventDefault(); const f = e.target, old = await upLoad();
+  e.preventDefault(); const f = e.target, old = await upStored();
   const c = { repo: f.repo.value.trim().replace(/^https:\/\/github\.com\//, '').replace(/\.git$|\/$/g, ''), token: f.token.value.trim() || (old && old.token) || '' };
   if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(c.repo)) { $('pformerr').textContent = 'Enter the repository as owner/name, e.g. johnnyleezh/my-trips-photos.'; return }
   if (!c.token) { $('pformerr').textContent = 'Enter the token.'; return }
