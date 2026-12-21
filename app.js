@@ -65,7 +65,13 @@ setInterval(tick, 1000);
 function screen(name) { for (const s of ['lock', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name; tick() }
 
 async function boot() {
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator) {
+    // when a new version takes over, reload once so it shows straight away
+    const hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !boot.reloading) { boot.reloading = true; location.reload() } });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  }
+  try { const m = sessionStorage.getItem('updated'); if (m) { sessionStorage.removeItem('updated'); setTimeout(() => toast(m), 300) } } catch (e) {}
   try { await site() } catch (e) { screen('lock'); $('lockerr').textContent = 'Can’t reach the site and nothing is saved offline yet. Connect once to set up.'; return }
   const saved = await kvGet('key');
   if (saved) { try { KEY = saved; INDEX = await getEnc('index.bin'); return start() } catch (e) { KEY = null } }
@@ -82,7 +88,26 @@ $('lockform').addEventListener('submit', async e => {
   btn.disabled = false;
 });
 $('lockbtn').onclick = async () => { await kvDel('key'); KEY = INDEX = TRIP = null; location.hash = ''; screen('lock') };
-$('refresh').onclick = async () => { toast('Checking…'); try { INDEX = await getEnc('index.bin'); await cacheAll(); renderHome(); toast('Up to date') } catch (e) { toast('Offline: showing saved copy') } };
+$('refresh').onclick = async () => {
+  const btn = $('refresh'); btn.disabled = true; toast('Downloading the latest version…');
+  try {
+    // 1. make sure we are online and the passphrase still opens the new trip list
+    const r = await fetch('site.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('offline');
+    INDEX = await getEnc('index.bin');
+    const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
+    if (reg && reg.active) {
+      // 2. the service worker downloads everything fresh, then swaps out the old saved copy
+      const res = await new Promise(resolve => { const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(e.data); reg.active.postMessage({ type: 'refresh', extra: INDEX.trips.map(t => 'trips/' + t.id + '.bin') }, [ch.port2]); setTimeout(() => resolve({ ok: false, error: 'timed out' }), 120000) });
+      if (!res.ok) throw new Error(res.error);
+      await reg.update().catch(() => {});
+    }
+    try { sessionStorage.setItem('updated', 'Updated · cache cleared · all trips saved offline') } catch (e) {}
+    location.reload();
+  } catch (e) {
+    btn.disabled = false;
+    toast(e.message === 'offline' || e.name === 'TypeError' || /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Offline: kept your saved copy' : 'Update failed, kept your saved copy (' + e.message + ')');
+  }
+};
 $('backbtn').onclick = () => { location.hash = '#/' };
 
 let started = false;
@@ -217,7 +242,7 @@ function showSub(h) {
 }
 
 /* ---------- shared UI ---------- */
-function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 1600) }
+function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600) }
 document.addEventListener('click', async e => {
   const P = e.target.closest('[data-ph]');
   if (P) { const a = P.dataset.ph.split(','); $('lbs').innerHTML = a.map((k, i) => `<figure><img src="${TRIP.imgs[k]}" alt="Photo ${i + 1} of ${a.length}">${a.length > 1 ? `<figcaption>${i + 1} / ${a.length}${i < a.length - 1 ? ' · swipe →' : ''}</figcaption>` : ''}</figure>`).join(''); $('lb').classList.add('on'); $('lbs').scrollLeft = 0; $('lbx').focus(); return }
