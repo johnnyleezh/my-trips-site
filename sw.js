@@ -1,45 +1,47 @@
-// Offline support: try the network first (short timeout), fall back to the saved copy
-// (trip files: the saved copy first, updated in the background).
-// Network requests skip the browser's HTTP cache (GitHub Pages lets browsers keep files
-// for 10 minutes), so a new version shows up as soon as it is published.
-const CACHE = 'trips-1797857269772';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'site.json', 'slots.json', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
-const fresh = url => fetch(new Request(url, { cache: 'no-store' }));
+// Offline support. Each build is one complete, consistent set of files (app, passphrase slots, trips).
+// - install: download the whole set in the background, check every file against the build's hashes, and only
+//   then take over. A failed or half-published download changes nothing: the old set stays and it is retried.
+// - fetch: answer from the saved set at once, so opening the app never waits for the network.
+// A request with a query string (?t=…, ?fresh=…) always goes to the network.
+const CACHE = 'trips-1797897531218';
+const FILES = {"index.html":"a01bc0824bc7942c","style.css":"e515a4e2f4c4b6b6","app.js":"c9edc143a9f3efbb","site.json":"2ca926e1f17a97c8","slots.json":"688b7c787ac53397","manifest.webmanifest":"9a82d7c55c2d42a4","icon.svg":"d197c977f58e18f8","icon-192.png":"88c697a5a0134a2e","icon-512.png":"d8767e9c3b4d86c5","trips/2027-01-chengdu-chongqing.bin":"780f2cfd3ec5b7fc"}; // path -> SHA-256 (hex, first 16), filled in by tools/build.mjs
+const abs = p => new URL(p, self.registration.scope).href;
 
-async function fillCache(urls) {
-  // download everything first; only if all succeed, replace the saved copy
-  const got = await Promise.all(urls.map(async u => { const r = await fresh(u); if (!r.ok) throw new Error(u + ' ' + r.status); return [u, r] }));
+async function download(path) {
+  // the hash in the address gets past copies kept by the browser or GitHub's CDN
+  const r = await fetch(new Request(abs(path) + '?v=' + FILES[path], { cache: 'no-store' }));
+  if (!r.ok) throw new Error(path + ' ' + r.status);
+  const buf = await r.arrayBuffer();
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', buf))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 16);
+  if (h !== FILES[path]) throw new Error(path + ' is from another version');
+  return new Response(buf, { headers: { 'content-type': r.headers.get('content-type') || 'application/octet-stream' } });
+}
+async function fillCache() {
+  // everything first; the saved copy is only replaced if all of it arrived
+  const got = await Promise.all(Object.keys(FILES).map(async p => [p, await download(p)]));
   const cache = await caches.open(CACHE);
-  for (const k of await cache.keys()) await cache.delete(k);
-  await Promise.all(got.map(([u, r]) => cache.put(new URL(u, self.registration.scope).href, r)));
-  for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+  await Promise.all(got.map(([p, r]) => cache.put(abs(p), r)));
 }
 
-self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => Promise.all(SHELL.map(u => fresh(u).then(r => r.ok && c.put(new URL(u, self.registration.scope).href, r))))).then(() => self.skipWaiting())) });
+self.addEventListener('install', e => { e.waitUntil(fillCache().then(() => self.skipWaiting())) });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())) });
 self.addEventListener('message', e => {
   if (e.data && e.data.type === 'refresh') {
     const port = e.ports[0];
-    e.waitUntil(fillCache([...SHELL, ...(e.data.extra || [])]).then(() => port.postMessage({ ok: true }), err => port.postMessage({ ok: false, error: String(err.message || err) })));
+    e.waitUntil(fillCache().then(() => port.postMessage({ ok: true }), err => port.postMessage({ ok: false, error: String(err.message || err) })));
   }
 });
 self.addEventListener('fetch', e => {
-  const req = e.request; if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
-  const key = new URL(req.url); key.search = '';
-  const url = new URL(req.url);
+  const req = e.request, url = new URL(req.url);
+  if (req.method !== 'GET' || url.origin !== location.origin || !url.href.startsWith(self.registration.scope)) return;
+  const nav = req.mode === 'navigate';
+  if (url.search && !nav) return; // straight to the network
+  const path = nav ? 'index.html' : url.pathname.slice(new URL(self.registration.scope).pathname.length) || 'index.html';
   e.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const net = fetch(req, { cache: 'no-store' }).then(r => { if (r.ok) cache.put(key, r.clone()); return r });
-    // trip files (several MB): answer from the saved copy at once and update it in the background.
-    // The app asks again with ?fresh=... when the saved copy is from an older build.
-    if (/\/trips\/[^/]+\.bin$/.test(url.pathname) && !url.searchParams.has('fresh')) {
-      const hit = await cache.match(key);
-      if (hit) { e.waitUntil(net.catch(() => {})); return hit }
-    }
-    const timeout = new Promise(res => setTimeout(res, 4000, null));
-    try { const r = await Promise.race([net, timeout]); if (r && r.ok) return r } catch (err) {}
-    const hit = await cache.match(key) || (req.mode === 'navigate' && await cache.match(new URL('index.html', self.registration.scope).href));
+    const hit = await caches.open(CACHE).then(c => c.match(abs(path)));
     if (hit) return hit;
-    try { return await net } catch (err) { return new Response('Offline', { status: 503 }) }
+    // the browser dropped this file: fetch it again and keep it
+    if (FILES[path]) { try { const r = await download(path); const c = await caches.open(CACHE); await c.put(abs(path), r.clone()); return r } catch (err) {} }
+    try { return await fetch(req, { cache: 'no-store' }) } catch (err) { return new Response('Offline', { status: 503 }) }
   })());
 });

@@ -1,5 +1,6 @@
 'use strict';
 (() => {
+const CODE = '8bfaad4049cb3a86'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -76,13 +77,15 @@ async function getIndex(key = KEY) {
 // decrypted trips of this session (memory only), so going back to a trip opens it at once
 const TRIPMEM = new Map();
 async function getTrip(id) {
-  const meta = INDEX.trips.find(t => t.id === id); if (!meta) throw new Error('no trip');
+  let meta = INDEX.trips.find(t => t.id === id); if (!meta) throw new Error('no trip');
   const m = TRIPMEM.get(id); if (m && m.k === meta.key) return m.trip;
-  const key = await crypto.subtle.importKey('raw', b64(meta.key), 'AES-GCM', false, ['decrypt']);
-  // the service worker answers from the saved copy at once; if that copy is from an older build
-  // (trip keys change on every build), it won't open, so fetch the current one from the site
-  let trip; try { trip = await open(key, await getBytes('trips/' + id + '.bin')) }
-  catch (e) { trip = await open(key, await getBytes('trips/' + id + '.bin?fresh=' + Date.now())) }
+  const read = async q => open(await crypto.subtle.importKey('raw', b64(meta.key), 'AES-GCM', false, ['decrypt']), await getBytes('trips/' + id + '.bin' + q));
+  // trip keys change on every build: if the saved files were replaced by a newer build since this
+  // trip list was opened, read the new list; failing that, fetch the trip from the site
+  let trip; try { trip = await read('') } catch (e) {
+    try { INDEX = await getIndex(); meta = INDEX.trips.find(t => t.id === id) || meta; trip = await read('') }
+    catch (e2) { trip = await read('?fresh=' + Date.now()) }
+  }
   TRIPMEM.set(id, { k: meta.key, trip }); return trip;
 }
 
@@ -115,11 +118,37 @@ setInterval(tick, 1000);
 /* ---------- screens ---------- */
 function screen(name) { for (const s of ['lock', 'pin', 'home', 'tripview']) $(s).hidden = s !== name; document.body.dataset.screen = name; tick() }
 
+/* ---------- a new version was downloaded in the background ----------
+   Trip changes appear in place. New app code needs a reload, which waits until nobody is using the
+   screen (it would ask for the PIN again in the middle of something). */
+let reloadDue = false;
+const reloadNow = () => { boot.reloading = true; location.reload() };
+async function newVersion() {
+  let code = ''; try { code = (await (await fetch('site.json')).json()).code } catch (e) {}
+  const idle = !KEY && !PENDING && !$('pass').value && !$('pinin').value && !$('pinin').disabled && !$('unlock').disabled;
+  if (idle) return reloadNow();
+  if (code !== CODE) { reloadDue = true; return }
+  if (!KEY) return; // still unlocking: that reads the new files anyway
+  try {
+    INDEX = await getIndex(); if (!(await pinPolicy())) return;
+    if (TRIP && !$('tripview').hidden) {
+      const trip = await getTrip(TRIP_ID), y = scrollY, sub = location.hash.split('/')[2] || '';
+      TRIP = trip; openTrip(); route.did = 1; showSub(sub); scrollTo(0, y);
+    } else if (!$('home').hidden) renderHome();
+    toast('Updated to the latest version');
+  } catch (e) { reloadDue = true }
+}
+// look for a new version again when the app comes back to the screen
+let lookedAt = Date.now();
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { if (reloadDue) kvGet('nopin').then(n => { if (n && document.hidden) reloadNow() }); return }
+  if (navigator.serviceWorker && Date.now() - lookedAt > 60e3) { lookedAt = Date.now(); navigator.serviceWorker.getRegistration().then(r => r && r.update()).catch(() => {}) }
+});
+
 async function boot() {
   if ('serviceWorker' in navigator) {
-    // when a new version takes over, reload once so it shows straight away
     const hadController = !!navigator.serviceWorker.controller;
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !boot.reloading) { boot.reloading = true; location.reload() } });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !boot.reloading) newVersion() });
     navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
   }
   try { const m = sessionStorage.getItem('updated'); if (m) { sessionStorage.removeItem('updated'); setTimeout(() => toast(m), 300) } } catch (e) {}
@@ -179,6 +208,7 @@ async function checkPin(pin) {
   }
 }
 function pinLock() {
+  if (reloadDue) return reloadNow();
   pinScreen('Enter your PIN', '', async pin => {
     const k = await checkPin(pin); if (!k) return;
     try { INDEX = await getIndex(k); KEY = k; $('pinnote').textContent = ''; start() }
@@ -232,20 +262,25 @@ $('lockbtn').onclick = async () => {
 $('refresh').onclick = async () => {
   const btn = $('refresh'); btn.disabled = true; toast('Downloading the latest version…');
   try {
-    // 1. make sure we are online and the passphrase still opens the new trip list
+    // 1. make sure we are online
     const r = await fetch('site.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('offline');
-    INDEX = await getIndex();
     const reg = navigator.serviceWorker && await navigator.serviceWorker.getRegistration();
     if (reg && reg.active) {
-      // 2. the service worker downloads everything fresh, then swaps out the old saved copy
-      const res = await new Promise(resolve => { const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(e.data); reg.active.postMessage({ type: 'refresh', extra: INDEX.trips.map(t => 'trips/' + t.id + '.bin') }, [ch.port2]); setTimeout(() => resolve({ ok: false, error: 'timed out' }), 120000) });
+      boot.reloading = true; // this button reloads by itself below
+      await reg.update();
+      const w = reg.installing || reg.waiting;
+      // 2. a newer version: wait until it is downloaded and in place. Otherwise save this version again.
+      const res = await new Promise(resolve => {
+        setTimeout(() => resolve({ ok: false, error: 'timed out' }), 120000);
+        if (w) { const st = () => { if (w.state === 'activated') resolve({ ok: true }); if (w.state === 'redundant') resolve({ ok: false, error: 'download didn’t finish, try again in a minute' }) }; w.addEventListener('statechange', st); st(); return }
+        const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(e.data); reg.active.postMessage({ type: 'refresh', extra: INDEX.trips.map(t => 'trips/' + t.id + '.bin') }, [ch.port2]);
+      });
       if (!res.ok) throw new Error(res.error);
-      await reg.update().catch(() => {});
     }
     try { sessionStorage.setItem('updated', 'Updated · cache cleared · all trips saved offline') } catch (e) {}
     location.reload();
   } catch (e) {
-    btn.disabled = false;
+    btn.disabled = false; boot.reloading = false;
     toast(e.message === 'offline' || e.name === 'TypeError' || /Failed to fetch|NetworkError|Load failed/i.test(e.message) ? 'Offline: kept your saved copy' : 'Update failed, kept your saved copy (' + e.message + ')');
   }
 };
@@ -327,7 +362,7 @@ async function pinPolicy() {
 }
 async function start() {
   if (!(await pinPolicy())) return;
-  cacheAll(); upRender(); pump();
+  cacheAll(); upRender(); pump(); syncPending();
   if (!started) { started = true; addEventListener('hashchange', route) }
   if (!location.hash || location.hash === '#') {
     // open straight into a trip that is happening now
@@ -337,9 +372,10 @@ async function start() {
   route();
 }
 async function cacheAll() {
-  // fetch every trip once so they all work offline (the service worker keeps the copies)
+  // the service worker saves every trip with the app; check they are there (and fetch any the browser dropped)
   let ok = 0;
-  for (const t of INDEX.trips) { try { const r = await fetch('trips/' + t.id + '.bin', { cache: 'no-cache' }); if (r.ok) ok++ } catch (e) {} }
+  if (navigator.serviceWorker) await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(r, 120000))]);
+  for (const t of INDEX.trips) { const u = 'trips/' + t.id + '.bin'; try { if (!(await caches.match(u))) await fetch(u); if (await caches.match(u)) ok++ } catch (e) {} }
   const o = $('offline'); if (o) o.textContent = ok === INDEX.trips.length ? `All ${ok} trip${ok > 1 ? 's' : ''} saved for offline use.` : 'Some trips aren’t saved offline yet: open this page once with a connection.';
 }
 
@@ -366,7 +402,7 @@ async function route() {
 }
 
 /* ---------- one trip (ported from the original single-trip app) ---------- */
-let cur = 0, SHOWS = [], done = {}, timer = null;
+let cur = 0, SHOWS = [], timer = null;
 const D = () => TRIP.days;
 function regShow(big, sub, en) { SHOWS.push({ big, sub, en }); return SHOWS.length - 1 }
 const showBtns = i => `<button class="b" data-copy="${i}">${ico.copy}Copy</button><button class="b" data-show="${i}">${ico.show}Show staff</button>`;
@@ -428,19 +464,81 @@ function renderFood() {
   if (TRIP.foodNote) h += `<p class="note" style="margin-top:14px">${esc(TRIP.foodNote)}</p>`;
   $('food').innerHTML = h || '<p class="note">Nothing here yet.</p>';
 }
-const todoKey = () => 'todo:' + TRIP_ID;
-function renderTodo() {
-  let g = null, h = '<h3>To-do</h3><div class="todo">';
-  (TRIP.todo || []).forEach((t, i) => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${i}" ${done[i] ? 'checked' : ''}><span>${esc(t.t)}</span></label>` });
-  $('todo').innerHTML = h + '</div><p class="note">Ticks are saved on this phone only.</p>';
+/* ---------- to-do ticks, shared by everyone (setup: docs/tick-sync.md) ----------
+   Every tick is saved on this phone first, then merged into ticks/<trip id>.json in a private GitHub
+   repository. Its name and token are sealed into every passphrase (access.json "sync"). For each item the
+   latest change wins. Item = { v: ticked, t: time of the change }; the file holds no to-do text. */
+const lsGet = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch (e) { return d } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch (e) {} };
+// an item is known by its "id" in trip.json, else by a hash of its text
+const todoId = t => { if (t.id) return t.id; let h = 0x811c9dc5; for (const b of new TextEncoder().encode(t.t)) h = Math.imul(h ^ b, 0x01000193); return 'h' + (h >>> 0).toString(36) };
+const getTicks = id => lsGet('ticks:' + id, {});
+const pendTicks = (id, on) => { const p = lsGet('tickspending', {}); if (on) p[id] = 1; else delete p[id]; lsSet('tickspending', p) };
+// ticks saved by earlier versions were by position; time 1 = older than any change made since
+function moveOldTicks() {
+  if (localStorage.getItem('ticks:' + TRIP_ID)) return;
+  const old = lsGet('todo:' + TRIP_ID, {}), n = {};
+  (TRIP.todo || []).forEach((t, i) => { if (old[i]) n[todoId(t)] = { v: true, t: 1 } });
+  lsSet('ticks:' + TRIP_ID, n); if (Object.keys(n).length) pendTicks(TRIP_ID, true);
 }
-$('todo').addEventListener('change', e => { const i = e.target.dataset.i; if (i == null) return; done[i] = e.target.checked; try { localStorage.setItem(todoKey(), JSON.stringify(done)) } catch (x) {} });
+const newer = (a, b) => !a ? b : !b ? a : a.t !== b.t ? (a.t > b.t ? a : b) : a.v ? a : b;
+const mergeTicks = (a, b) => { const o = {}; for (const k of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) { const x = newer(a[k], b[k]); o[k] = { v: !!x.v, t: +x.t || 0 } } return o };
+const sameTicks = (a, b) => JSON.stringify(mergeTicks(a, {})) === JSON.stringify(mergeTicks(b, {}));
+let tstat = {}, tbusyIds = new Set(), tagain = new Set();
+async function syncTicks(id) {
+  const c = INDEX && INDEX.sync; if (!c || !KEY) return;
+  if (tbusyIds.has(id)) { tagain.add(id); return }
+  tbusyIds.add(id);
+  const path = `https://api.github.com/repos/${c.repo}/contents/ticks/${encodeURIComponent(id)}.json`;
+  const lim = () => { const a = new AbortController(); setTimeout(() => a.abort(), 20000); return { signal: a.signal } };
+  try {
+    for (let n = 0; ; n++) {
+      let remote = {}, sha;
+      try { const j = await ghJson(path, c, lim()); sha = j.sha; remote = JSON.parse(atob(j.content.replace(/\s/g, ''))).items || {} } catch (e) { if (e.status !== 404) throw e }
+      const local = getTicks(id), all = mergeTicks(local, remote);
+      if (!sameTicks(local, all)) { lsSet('ticks:' + id, all); if (id === TRIP_ID) drawTicks() }
+      if (sameTicks(all, remote)) { pendTicks(id, false); break }
+      try { await ghJson(path, c, { method: 'PUT', body: JSON.stringify({ message: 'To-do ticks: ' + id, content: btoa(JSON.stringify({ v: 1, items: all }, null, 1) + '\n'), ...(sha && { sha }) }), ...lim() }) }
+      catch (e) { if ((e.status !== 409 && e.status !== 422) || n >= 5) throw e; await new Promise(r => setTimeout(r, 300 + Math.random() * 1200)); continue } // someone else saved first: read again and merge
+      if (sameTicks(getTicks(id), all)) { pendTicks(id, false); break } // else ticked again meanwhile: once more
+    }
+    tstat[id] = { at: Date.now() };
+  } catch (e) { tstat[id] = { err: e } }
+  tbusyIds.delete(id); tickNote();
+  if (tagain.delete(id) && !tstat[id].err) syncTicks(id);
+}
+const syncPending = () => { for (const id of Object.keys(lsGet('tickspending', {}))) if (INDEX && INDEX.trips.some(t => t.id === id)) syncTicks(id) };
+const syncOpen = () => { if (KEY && TRIP_ID && !document.hidden && !$('tripview').hidden && $('todo').classList.contains('on')) syncTicks(TRIP_ID) };
+addEventListener('online', () => { syncPending(); syncOpen() });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && KEY) { syncPending(); syncOpen() } });
+setInterval(syncOpen, 30000);
+setInterval(() => { if (KEY && !document.hidden) syncPending() }, 120000);
+function tickNote() {
+  const o = $('ticknote'); if (!o) return; const s = tstat[TRIP_ID], wait = lsGet('tickspending', {})[TRIP_ID];
+  const saved = 'Saved on this phone. ';
+  o.textContent = !(INDEX && INDEX.sync) ? 'Ticks are saved on this phone only.'
+    : s && s.err ? (wait ? saved : '') + (s.err.name === 'TypeError' || s.err.name === 'AbortError' ? 'Can’t reach GitHub now; ticks sync when it can (VPN or roaming data in China).'
+      : [401, 403, 404].includes(s.err.status) ? `Sync isn’t working: SYNC_TOKEN has expired or can’t write to ${INDEX.sync.repo}.` : 'Couldn’t sync: ' + s.err.message)
+    : wait ? saved + 'Syncing…'
+    : s ? 'Shared with everyone. Synced at ' + new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.' : 'Shared with everyone. Checking for changes…';
+}
+function drawTicks() { const d = getTicks(TRIP_ID); $('todo').querySelectorAll('[data-i]').forEach(x => { x.checked = !!(d[x.dataset.i] || {}).v }); tickNote() }
+function renderTodo() {
+  let g = null, h = '<h3>To-do</h3><div class="todo">'; moveOldTicks();
+  (TRIP.todo || []).forEach(t => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${esc(todoId(t))}"><span>${esc(t.t)}</span></label>` });
+  $('todo').innerHTML = h + '</div><p class="note" id="ticknote"></p>'; drawTicks();
+}
+let tickTimer = null;
+$('todo').addEventListener('change', e => {
+  const i = e.target.dataset.i; if (i == null) return; const d = getTicks(TRIP_ID), id = TRIP_ID;
+  d[i] = { v: e.target.checked, t: Math.max(Date.now(), ((d[i] || {}).t || 0) + 1) }; lsSet('ticks:' + id, d); pendTicks(id, true); tickNote();
+  clearTimeout(tickTimer); tickTimer = setTimeout(syncPending, 1000); // a few quick ticks go up together
+});
 
 function openTrip() {
   SHOWS = []; document.documentElement.style.setProperty('--accent', TRIP.accent || '#c4261a');
   document.title = TRIP.title; $('ttitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
   $('tfoot').textContent = [TRIP.source, TRIP.timezoneNote].filter(Boolean).join(' ');
-  try { done = JSON.parse(localStorage.getItem(todoKey()) || '{}') } catch (e) { done = {} }
   const ti = todayIdx(); cur = ti >= 0 ? ti : 0; route.did = 0;
   renderHeader(); renderStay(); renderFood(); renderTodo();
   clearInterval(timer); timer = setInterval(() => { if (!TRIP || $('tripview').hidden) return; renderHeader(); if ($('plan').classList.contains('on') && todayIdx() === cur) renderDay() }, 60000);
@@ -455,6 +553,7 @@ function showSub(h) {
   $('strip').style.display = t === 'plan' ? '' : 'none';
   if (t === 'plan') { renderStrip(); renderDay(); const sb = $('strip').querySelector('[aria-current=true]'); sb && sb.scrollIntoView({ inline: 'center', block: 'nearest' }); const nr = document.querySelector('.tl .now'); nr && !route.did && (route.did = 1, nr.scrollIntoView({ block: 'center' })) }
   if (t === 'photos') openPhotos();
+  if (t === 'todo') syncTicks(TRIP_ID);
 }
 
 /* ---------- shared UI ---------- */
