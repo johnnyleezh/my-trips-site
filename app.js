@@ -523,9 +523,9 @@ async function loadGallery() {
   const c = await upLoad(); if (!c) { gerr = ''; return drawGallery() }
   try {
     const t = await ghGet(c, 'git/trees/HEAD?recursive=1'), pre = `photos/${trip}/`;
-    const thumbs = new Set(t.tree.filter(x => x.path.startsWith('thumbs/' + trip + '/')).map(x => x.path));
+    const thumbs = new Map(t.tree.filter(x => x.path.startsWith('thumbs/' + trip + '/')).map(x => [x.path, x.sha]));
     const list = t.tree.filter(x => x.type === 'blob' && x.path.startsWith(pre) && !x.path.includes('/.'))
-      .map(x => ({ p: x.path, sha: x.sha, size: x.size, th: thumbs.has(thumbPath(x.path)) })).sort((a, b) => a.p.localeCompare(b.p));
+      .map(x => ({ p: x.path, sha: x.sha, size: x.size, th: thumbs.has(thumbPath(x.path)), ts: thumbs.get(thumbPath(x.path)) || null })).sort((a, b) => a.p.localeCompare(b.p));
     if (GTRIP !== trip) return; GAL = list; gerr = t.truncated ? 'The repository is very large; some photos may be missing here.' : ''; await kvSet('gl:' + trip, list);
   } catch (e) { gerr = e.status === 409 ? '' /* empty repository */ : upWhy(e, c).replace('Upload failed', 'Couldn’t load the photos').replace('can’t write to', 'can’t open') + (GAL.length ? ' Showing the last saved list.' : '') }
   drawGallery();
@@ -535,13 +535,14 @@ let qurls = [];
 async function drawGallery() {
   if (!TRIP_ID || !$('photos').classList.contains('on')) return;
   qurls.forEach(u => URL.revokeObjectURL(u)); qurls = [];
-  const waiting = []; for (const k of await qKeys()) { const it = await kvGet(k); if (it && it.name.startsWith(`photos/${TRIP_ID}/`)) waiting.push(it) }
+  const waiting = []; for (const k of await qKeys()) { const it = await kvGet(k); if (it && it.name.startsWith(`photos/${TRIP_ID}/`)) waiting.push({ ...it, k }) }
+  const on = id => SEL && SEL.has(id) ? ' sel" aria-pressed="true' : SEL ? '" aria-pressed="false' : '';
   let h = '';
-  if (waiting.length) h += `<h3>Waiting to upload</h3><div class="grid">` + waiting.map(it => { const u = it.thumb ? URL.createObjectURL(new Blob([it.thumb], { type: 'image/jpeg' })) : ''; if (u) qurls.push(u); return `<div class="ph wait">${u ? `<img src="${u}" alt="">` : `<span>${esc(origName(it.name))}</span>`}</div>` }).join('') + '</div>';
+  if (waiting.length) h += `<h3>Waiting to upload</h3><div class="grid">` + waiting.map(it => { const u = it.thumb ? URL.createObjectURL(new Blob([it.thumb], { type: 'image/jpeg' })) : ''; if (u) qurls.push(u); return `<button class="ph wait${on('q:' + it.k)}" data-sk="q:${esc(it.k)}" aria-label="Waiting: ${esc(origName(it.name))}">${u ? `<img src="${u}" alt="">` : `<span>${esc(origName(it.name))}</span>`}</button>` }).join('') + '</div>';
   const days = {}; GAL.forEach((x, i) => { const d = x.p.split('/')[2]; (days[d] = days[d] || []).push(i) });
-  h += Object.keys(days).sort().map(d => `<h3>${esc(dayLabel(d))} <small>${days[d].length}</small></h3><div class="grid">` + days[d].map(i => `<button class="ph" data-gi="${i}" aria-label="Photo ${esc(origName(GAL[i].p))}"><img alt="" data-sha="${GAL[i].sha}"></button>`).join('') + '</div>').join('');
+  h += Object.keys(days).sort().map(d => `<h3>${esc(dayLabel(d))} <small>${days[d].length}</small></h3><div class="grid">` + days[d].map(i => `<button class="ph${on('g:' + GAL[i].sha)}" data-gi="${i}" data-sk="g:${GAL[i].sha}" aria-label="Photo ${esc(origName(GAL[i].p))}"><img alt="" data-sha="${GAL[i].sha}"></button>`).join('') + '</div>').join('');
   if (!h) h = `<p class="note">${(await upLoad()) ? 'No photos for this trip yet.' : 'Set up the repository to see and upload photos.'}</p>`;
-  $('gallery').innerHTML = h; $('gerr').textContent = gerr;
+  $('gallery').innerHTML = h; $('gerr').textContent = gerr; selBar();
   $('gallery').querySelectorAll('img[data-sha]').forEach(im => thumbIO.observe(im));
 }
 // previews: from this phone's cache, else the repository's thumbs/ copy, else made from the photo (and saved back)
@@ -573,7 +574,7 @@ const thumbIO = new IntersectionObserver(es => es.forEach(e => { if (e.isInterse
 
 // viewer: swipe through this trip's photos; the full photo loads when shown
 function openViewer(i) {
-  $('lbs').innerHTML = GAL.map((x, k) => `<figure data-vi="${k}"><img alt="${esc(origName(x.p))}" ${TURL.get(x.sha) ? `src="${TURL.get(x.sha)}"` : ''}><figcaption>${k + 1} / ${GAL.length} · ${esc(dayLabel(x.p.split('/')[2]))} · ${x.p.split('/')[3].replace(/^(\d\d)(\d\d).*/, '$1:$2')}<button class="b dl" data-dl="${k}">Download</button></figcaption></figure>`).join('');
+  $('lbs').innerHTML = GAL.map((x, k) => `<figure data-vi="${k}"><img alt="${esc(origName(x.p))}" ${TURL.get(x.sha) ? `src="${TURL.get(x.sha)}"` : ''}><figcaption>${k + 1} / ${GAL.length} · ${esc(dayLabel(x.p.split('/')[2]))} · ${x.p.split('/')[3].replace(/^(\d\d)(\d\d).*/, '$1:$2')}<button class="b dl" data-dl="${k}">Download</button><button class="b dl del" data-del="${k}">Delete</button></figcaption></figure>`).join('');
   $('lb').classList.add('on'); $('lbs').scrollLeft = i * $('lbs').clientWidth; $('lbx').focus();
   $('lbs').querySelectorAll('figure').forEach(f => fullIO.observe(f));
 }
@@ -581,6 +582,33 @@ const fullIO = new IntersectionObserver(es => es.forEach(e => {
   if (!e.isIntersecting) return; fullIO.unobserve(e.target); const x = GAL[+e.target.dataset.vi], im = e.target.querySelector('img');
   fullFor(x).then(f => { if (im.isConnected) im.src = f.url }, () => { const c = e.target.querySelector('figcaption'); if (c && !c.querySelector('.err')) c.insertAdjacentHTML('afterbegin', '<span class="err">Full photo needs a connection · </span>') });
 }), { root: null, threshold: 0.5 });
+// delete: one commit per file (photo and its preview); the files stay in the repository's history
+async function ghDel(c, path, sha, tries = 3) {
+  const r = await fetch(`https://api.github.com/repos/${c.repo}/${fileUrl(path)}`, { method: 'DELETE', cache: 'no-store',
+    headers: { authorization: 'Bearer ' + c.token, accept: 'application/vnd.github+json', 'x-github-api-version': '2022-11-28', 'content-type': 'application/json' },
+    body: JSON.stringify({ message: 'Photo delete: ' + path.split('/').pop(), sha }) });
+  if (r.ok || r.status === 404) return; // 404: already gone
+  if (r.status === 409 && tries > 1) { await new Promise(res => setTimeout(res, 1500)); return ghDel(c, path, sha, tries - 1) }
+  let m = ''; try { m = (await r.json()).message || '' } catch (e) {} const e = new Error(m || 'HTTP ' + r.status); e.status = r.status; throw e;
+}
+async function deletePhotos(list, qks) {
+  const n = list.length + qks.length; if (!n) return false;
+  if (!confirm(`Delete ${n} photo${n > 1 ? 's' : ''}?` + (list.length ? ' They are removed from the backup repository (GitHub keeps them in its history).' : '') + (qks.length ? ` ${qks.length} not uploaded yet will be removed from this phone.` : ''))) return false;
+  for (const k of qks) await kvDel(k); // queue keys, 'q:…'
+  const c = list.length && await upLoad(); let done = 0, err = '';
+  for (const x of list) {
+    try {
+      $('pstat').textContent = `Deleting ${done + 1} of ${list.length}…`;
+      let ts = x.ts; if (!ts) ts = await ghGet(c, fileUrl(thumbPath(x.p))).then(m => m.sha, () => null); // preview made after the list loaded
+      if (ts) await ghDel(c, thumbPath(x.p), ts);
+      await ghDel(c, x.p, x.sha); done++;
+      GAL = GAL.filter(g => g.sha !== x.sha); await kvDel('th:' + x.sha); FULL.delete(x.sha); TURL.delete(x.sha);
+    } catch (e) { err = e.name === 'TypeError' ? 'Couldn’t reach GitHub: deleting needs a connection.' : e.status === 403 || e.status === 404 ? 'This token can’t delete in that repository.' : 'Delete failed: ' + e.message; break }
+  }
+  if (list.length) await kvSet('gl:' + TRIP_ID, GAL);
+  toast(err ? `Deleted ${done + qks.length} of ${n}` : `Deleted ${n} photo${n > 1 ? 's' : ''}`); if (err) gerr = err;
+  await upRender(); if (done) loadGallery(); return !err;
+}
 async function download(x) {
   try {
     toast('Downloading ' + origName(x.p) + '…'); const f = await fullFor(x);
@@ -599,13 +627,34 @@ async function upRender(busy) {
   $('pset').textContent = set ? 'Change repository' : 'Set up repository';
   if (!busy) drawGallery();
 }
-function openPhotos() { $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
+function openPhotos() { SEL = null; $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
 $('padd').onclick = () => $('pfile').click();
 $('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
 $('pnow').onclick = () => { kvSet('uperr', ''); pump() };
 $('prefresh').onclick = () => { loadGallery(); pump() };
-$('gallery').addEventListener('click', e => { const b = e.target.closest('[data-gi]'); if (b) openViewer(+b.dataset.gi) });
-$('lbs').addEventListener('click', e => { const b = e.target.closest('[data-dl]'); if (b) download(GAL[+b.dataset.dl]) });
+$('gallery').addEventListener('click', e => {
+  const b = e.target.closest('[data-sk]'); if (!b) return;
+  if (SEL) { const k = b.dataset.sk; SEL.has(k) ? SEL.delete(k) : SEL.add(k); b.classList.toggle('sel', SEL.has(k)); b.setAttribute('aria-pressed', SEL.has(k)); selBar() }
+  else if (b.dataset.gi) openViewer(+b.dataset.gi);
+});
+/* ---------- select several: download or delete ---------- */
+let SEL = null; // Set of 'g:<photo sha>' (in the repository) and 'q:<queue key>' (waiting on this phone), while selecting
+function selBar() {
+  const n = SEL ? SEL.size : 0; $('selbar').hidden = !SEL; $('psel').hidden = !!SEL || !document.querySelector('#gallery [data-sk]');
+  $('selcount').textContent = n ? `${n} selected` : 'Tap photos to select';
+  $('seldl').disabled = !SEL || ![...SEL].some(k => k.startsWith('g:')); $('seldel').disabled = !n;
+}
+function selMode(on) { SEL = on ? new Set() : null; drawGallery() }
+$('psel').onclick = () => selMode(true);
+$('selx').onclick = () => selMode(false);
+$('selall').onclick = () => { const all = [...document.querySelectorAll('#gallery [data-sk]')].map(b => b.dataset.sk); SEL = SEL && SEL.size === all.length ? new Set() : new Set(all); drawGallery() };
+$('seldl').onclick = async () => { for (const x of GAL.filter(x => SEL.has('g:' + x.sha))) { await download(x); await new Promise(r => setTimeout(r, 400)) } };
+$('seldel').onclick = async () => { if (await deletePhotos(GAL.filter(x => SEL.has('g:' + x.sha)), [...SEL].filter(k => k.startsWith('q:')).map(k => k.slice(2)))) selMode(false) };
+$('lbs').addEventListener('click', async e => {
+  const b = e.target.closest('[data-dl]'), d = e.target.closest('[data-del]');
+  if (b) download(GAL[+b.dataset.dl]);
+  if (d && await deletePhotos([GAL[+d.dataset.del]], [])) $('lb').classList.remove('on');
+});
 $('pset').onclick = async () => { const f = $('pform'), c = await upStored(); f.hidden = !f.hidden; if (!f.hidden) { f.repo.value = c ? c.repo : f.repo.value || 'johnnyleezh/my-trips-photos'; f.token.value = ''; f.token.placeholder = c ? 'Unchanged' : 'github_pat_…'; f.repo.focus() } };
 $('pform').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target, old = await upStored();

@@ -69,7 +69,7 @@
   <button class="bigbtn" id="padd">Add photos</button>
   <p class="pstat" id="pstat" role="status"></p>
   <p class="perr" id="perr" role="alert"></p>
-  <div class="btns"><button class="b" id="pnow">Upload now</button><button class="b" id="prefresh">Refresh</button><button class="b" id="pset">Set up repository</button></div>
+  <div class="btns"><button class="b" id="pnow">Upload now</button><button class="b" id="prefresh">Refresh</button><button class="b" id="psel" hidden>Select</button><button class="b" id="pset">Set up repository</button></div>
   <form id="pform" hidden autocomplete="off">
     <label>Repository<input name="repo" placeholder="owner/name" required spellcheck="false" autocapitalize="off"></label>
     <label>Token (fine-grained, this repository only)<input name="token" type="password" spellcheck="false" autocapitalize="off"></label>
@@ -79,6 +79,7 @@
   <p class="perr" id="gerr" role="alert"></p>
 </div>
 <div id="gallery"></div>
+<div id="selbar" hidden><span id="selcount"></span><div class="btns"><button class="b" id="selall">All</button><button class="b" id="seldl">Download</button><button class="b danger" id="seldel">Delete</button><button class="b" id="selx">Done</button></div></div>
 </section>
 <section id="todo"></section>
 <p class="note" id="tfoot" style="margin:28px 0 8px"></p>
