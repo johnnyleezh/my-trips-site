@@ -146,6 +146,9 @@ h3{font-size:20px;margin:26px 0 10px}
 .sheet .opt{display:flex;gap:14px;align-items:flex-start;width:100%;text-align:left;background:none;border:0;border-radius:14px;padding:12px 8px}
 .sheet .opt:active{background:var(--bg)}
 .sheet .opt:disabled{opacity:.6}
+.sheet .seg{display:flex;gap:6px;margin-top:10px;flex-wrap:wrap}
+.sheet .seg button{min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);background:var(--card);font-size:14px;font-weight:600}
+.sheet .seg button[aria-pressed=true]{background:#c4261a;border-color:#c4261a;color:#fff}
 .sheet .opt b{display:block;font-size:16px}
 .sheet .opt small{display:block;color:var(--mute);font-size:13px;line-height:1.35;margin-top:2px}
 .sheet .ic{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--bg)}
