@@ -10,6 +10,12 @@
 <link rel="stylesheet" href="style.css">
 </head><body data-screen="lock">
 
+<!-- Loading: shown until the app knows which screen to open, and while a trip is decrypted -->
+<div id="loading" class="screen" role="status">
+  <div class="fly" aria-hidden="true"><i></i><svg viewBox="0 0 24 24" fill="currentColor"><path d="M21 16v-2l-8-5V3.5a1.5 1.5 0 0 0-3 0V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5Z"/></svg></div>
+  <p>Opening your trips…</p>
+</div>
+
 <!-- Lock screen -->
 <div id="lock" class="screen" hidden>
   <h1>Trips</h1>

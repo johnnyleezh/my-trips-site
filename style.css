@@ -197,3 +197,23 @@ h3{font-size:20px;margin:26px 0 10px}
 #lbs .del{color:#c4261a}
 #photos{padding-bottom:64px}
 body:has(#selbar:not([hidden])) #toast{bottom:170px}
+#status{padding-right:106px}#status span{display:inline-block}
+#tripview .clock{font-size:14px;padding-right:106px}
+.fi .btns{gap:6px}.fi .b{padding:0 10px;font-size:13px}
+/* loading: fades in after a moment, so quick opens don't flash it */
+#loading{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;color:var(--mute);animation:fadein .25s .15s backwards}
+#loading p{margin:0;font-weight:600}
+.fly{position:relative;width:84px;height:84px;color:var(--redd)}
+.fly i{position:absolute;inset:0;border-radius:50%;border:3px dashed var(--line)}
+.fly svg{position:absolute;left:28px;top:-12px;width:28px;height:28px;background:var(--bg);transform-origin:14px 54px;animation:orbit 1.8s linear infinite}
+.fly svg path{transform:rotate(90deg);transform-origin:12px 12px}
+#unlock:disabled::before{content:"";display:inline-block;width:16px;height:16px;margin-right:10px;vertical-align:-2px;border-radius:50%;border:3px solid rgba(255,255,255,.4);border-top-color:#fff;animation:orbit .8s linear infinite}
+#pindots.busy i{animation:hop .9s ease-in-out infinite}
+#pindots.busy i:nth-child(2){animation-delay:.1s}#pindots.busy i:nth-child(3){animation-delay:.2s}#pindots.busy i:nth-child(4){animation-delay:.3s}#pindots.busy i:nth-child(5){animation-delay:.4s}#pindots.busy i:nth-child(6){animation-delay:.5s}
+@keyframes orbit{to{transform:rotate(360deg)}}
+@keyframes fadein{from{opacity:0}}
+@keyframes hop{0%,60%,100%{transform:none}30%{transform:translateY(-7px)}}
+.due{display:table;font-style:normal;font-size:12px;font-weight:700;color:var(--mute);border:1px solid var(--line);border-radius:6px;padding:1px 7px;margin-bottom:4px}
+.due.next{background:var(--meal);border-color:var(--mealb);color:var(--ink)}
+.due.late{background:var(--red);border-color:var(--red);color:#fff}
+#refresh:disabled::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:orbit .8s linear infinite}
