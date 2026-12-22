@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '862c353c3da0b96a'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'e8f38acb2d5c16b8'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -146,6 +146,9 @@ document.addEventListener('visibilitychange', () => {
 });
 
 async function boot() {
+  // opened by sharing photos to the app: tidy the address
+  const sh = new URLSearchParams(location.search).get('shared');
+  if (sh) { history.replaceState(null, '', location.pathname + location.hash); if (sh === 'failed') setTimeout(() => toast('Couldn’t take the shared photos: phone storage may be full', 6000), 500) }
   if ('serviceWorker' in navigator) {
     const hadController = !!navigator.serviceWorker.controller;
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !boot.reloading) newVersion() });
@@ -368,7 +371,9 @@ async function start() {
   if (!location.hash || location.hash === '#') {
     // open straight into a trip that is happening now
     const live = INDEX.trips.find(t => { const n = nowIn(t.timezone).date; return n >= (t.leave || t.start) && dayNum(n) <= dayNum(t.end) + 1 });
-    if (live) { location.replace('#/' + live.id); }
+    const shared = (await sharedKeys()).length, to = live || (shared && INDEX.trips.length === 1 && INDEX.trips[0]);
+    if (to) { location.replace('#/' + to.id); }
+    else if (shared) toast(`Open the trip to add your ${shared} shared photo${shared > 1 ? 's' : ''} to`, 6000);
   }
   route();
 }
@@ -397,7 +402,7 @@ async function route() {
     const meta = INDEX.trips.find(t => t.id === id); if (!meta) { location.hash = '#/'; return }
     if (!TRIPMEM.has(id)) screen('loading'); // decrypting takes a moment on a phone
     try { TRIP = await getTrip(id); TRIP_ID = id } catch (e) { toast('Couldn’t open that trip offline'); location.hash = '#/'; return }
-    openTrip();
+    openTrip(); takeShared();
     // the address still names an earlier day (left open overnight, then unlocked or reloaded): show today
     const ti = todayIdx(), m = sub.match(/^day-(.+)$/);
     if (m && ti >= 0 && m[1] < D()[ti].date) return go('day-' + D()[ti].date);
@@ -660,8 +665,26 @@ async function upStore(c) {
 
 // the queue: one record per photo ('q:<time>-<random>'), the photo's bytes (and a small preview) included
 const qKeys = () => kv('readonly', s => s.getAllKeys()).then(a => (a || []).filter(k => String(k).startsWith('q:')).sort()).catch(() => []);
-function photoName(f, trip, tz) {
-  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(f.lastModified || Date.now())).map(x => [x.type, x.value]));
+// when the photo was taken, in the camera's own local time: from the photo itself (JPEG), else a name such as
+// 20270111_093005.jpg (Samsung). Copies made by sharing or by the iPhone's picker can have today's date instead.
+function takenAt(f, buf) {
+  const ok = (...a) => +a[0] > 1999 && +a[1] >= 1 && +a[1] <= 12 && +a[2] >= 1 && +a[2] <= 31 && +a[3] < 24 && +a[4] < 60 && +a[5] < 60 ? { year: a[0], month: a[1], day: a[2], hour: a[3], minute: a[4], second: a[5] } : null;
+  try {
+    const v = new DataView(buf);
+    for (let p = 2; v.getUint16(0) === 0xffd8 && v.getUint8(p) === 0xff && v.getUint8(p + 1) !== 0xda; p += 2 + v.getUint16(p + 2)) {
+      if (v.getUint16(p) !== 0xffe1 || v.getUint32(p + 4) !== 0x45786966) continue; // "Exif"
+      const t = p + 10, le = v.getUint16(t) === 0x4949, u16 = o => v.getUint16(t + o, le), u32 = o => v.getUint32(t + o, le);
+      const find = (ifd, tag) => { for (let i = 0; i < u16(ifd); i++) if (u16(ifd + 2 + i * 12) === tag) return u32(ifd + 10 + i * 12); return 0 };
+      const exif = find(u32(4), 0x8769), at = exif && find(exif, 0x9003); if (!at) break; // DateTimeOriginal
+      const m = String.fromCharCode(...new Uint8Array(buf, t + at, 19)).match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)$/);
+      const d = m && ok(...m.slice(1)); if (d) return d; break;
+    }
+  } catch (e) {}
+  const m = (f.name || '').match(/(?:^|\D)(20\d\d)(\d\d)(\d\d)[_-](\d\d)(\d\d)(\d\d)/);
+  return m && ok(...m.slice(1));
+}
+function photoName(f, trip, tz, buf) {
+  const p = takenAt(f, buf) || Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(f.lastModified || Date.now())).map(x => [x.type, x.value]));
   const safe = (f.name || 'photo.jpg').replace(/[^A-Za-z0-9._-]+/g, '_').slice(-60);
   return `photos/${trip}/${p.year}-${p.month}-${p.day}/${p.hour}${p.minute}${p.second}_${rnd(6)}_${safe}`;
 }
@@ -677,20 +700,33 @@ async function makeThumb(blob) {
     return await new Promise(res => cv.toBlob(res, 'image/jpeg', 0.75));
   } catch (e) { return null } finally { URL.revokeObjectURL(url) }
 }
-async function addPhotos(files) {
-  if (!files.length || !TRIP_ID) return;
+async function addPhotos(files, kept) {
+  if (!files.length || !TRIP_ID || !TRIP) return;
+  const id = TRIP_ID, tz = TRIP.timezone;
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
   let n = 0;
   for (const f of files) {
-    if (f.size > 95e6) { toast((f.name || 'A photo') + ' is too big for GitHub'); continue }
+    if (f.size > 95e6) { toast((f.name || 'A photo') + ' is too big for GitHub'); if (kept) await kept(f); continue }
     try {
       const data = await f.arrayBuffer(), t = await makeThumb(f), thumb = t ? await t.arrayBuffer() : null;
-      await kv('readwrite', s => s.put({ name: photoName(f, TRIP_ID, TRIP.timezone), data, thumb, size: f.size }, 'q:' + Date.now().toString(36) + '-' + rnd(4))); n++;
+      await kv('readwrite', s => s.put({ name: photoName(f, id, tz, data), data, thumb, size: f.size }, 'q:' + Date.now().toString(36) + '-' + rnd(4))); n++; if (kept) await kept(f);
     } catch (e) { toast('Couldn’t keep ' + (f.name || 'a photo') + ': phone storage may be full'); break }
   }
   if (n) toast(`${n} photo${n > 1 ? 's' : ''} added`); await upRender(); pump();
 }
 let pumping = false;
+// photos shared from the phone's gallery (saved by sw.js) go to the trip that is open
+const sharedKeys = () => kv('readonly', s => s.getAllKeys()).then(a => (a || []).filter(k => String(k).startsWith('sh:')).sort()).catch(() => []);
+let taking = false;
+async function takeShared() {
+  if (taking || !TRIP) return; taking = true;
+  try {
+    const ks = await sharedKeys(); if (!ks.length || !TRIP) return;
+    go('photos'); const files = [], key = new Map();
+    for (const k of ks) { const r = await kvGet(k); if (r) { const f = new File([r.data], r.name || 'photo.jpg', { type: r.type, lastModified: r.time || Date.now() }); files.push(f); key.set(f, k) } }
+    await addPhotos(files, f => kvDel(key.get(f)));
+  } finally { taking = false }
+}
 async function pump() {
   if (pumping || !KEY) return; const c = await upLoad(); if (!c) return upRender();
   pumping = true; let err = '', any = false;
@@ -829,6 +865,11 @@ async function upRender(busy) {
   if (!busy) drawGallery();
 }
 function openPhotos() { SEL = null; $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
+{
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  $('phint').textContent = ios ? 'Tap Add photos, then Photo Library to pick from your gallery.'
+    : /Android/.test(ua) ? 'From your gallery: select photos there, tap Share, then Trips (needs the app on your home screen).' : '';
+}
 $('padd').onclick = () => $('pfile').click();
 $('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
 $('pnow').onclick = () => { kvSet('uperr', ''); pump() };

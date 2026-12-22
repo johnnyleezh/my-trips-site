@@ -3,8 +3,8 @@
 //   then take over. A failed or half-published download changes nothing: the old set stays and it is retried.
 // - fetch: answer from the saved set at once, so opening the app never waits for the network.
 // A request with a query string (?t=…, ?fresh=…) always goes to the network.
-const CACHE = 'trips-1797912493756';
-const FILES = {"index.html":"a6a269ad9b292c32","style.css":"6c9bff71890ad5a0","app.js":"f38b3f6a23c670f5","site.json":"66f2833c0c0e6a52","slots.json":"4568f5e231b0815c","manifest.webmanifest":"9a82d7c55c2d42a4","icon.svg":"d197c977f58e18f8","icon-192.png":"88c697a5a0134a2e","icon-512.png":"d8767e9c3b4d86c5","trips/2027-01-chengdu-chongqing.bin":"f45945ef8dbf49ea"}; // path -> SHA-256 (hex, first 16), filled in by tools/build.mjs
+const CACHE = 'trips-1797925217387';
+const FILES = {"index.html":"b6e516569ea3294f","style.css":"6c9bff71890ad5a0","app.js":"b7b9b849dfee10f7","site.json":"de1f4c279a4e4ee9","slots.json":"ae9c40af97003155","manifest.webmanifest":"8152234f47da7063","icon.svg":"d197c977f58e18f8","icon-192.png":"88c697a5a0134a2e","icon-512.png":"d8767e9c3b4d86c5","trips/2027-01-chengdu-chongqing.bin":"dc8520e5c6c91b93"}; // path -> SHA-256 (hex, first 16), filled in by tools/build.mjs
 const abs = p => new URL(p, self.registration.scope).href;
 
 async function download(path) {
@@ -31,8 +31,25 @@ self.addEventListener('message', e => {
     e.waitUntil(fillCache().then(() => port.postMessage({ ok: true }), err => port.postMessage({ ok: false, error: String(err.message || err) })));
   }
 });
+// Photos shared from the phone's gallery (Share > Trips; manifest "share_target", Android only). They are kept in
+// the app's own storage under 'sh:' keys; the app adds them to a trip once it is unlocked (takeShared in app.js).
+async function saveShared(req) {
+  const files = (await req.formData()).getAll('photos').filter(f => typeof f !== 'string');
+  const db = await new Promise((res, rej) => { const r = indexedDB.open('trips', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error) });
+  try {
+    for (const [i, f] of files.entries()) {
+      const v = { name: f.name, type: f.type, time: f.lastModified, data: await f.arrayBuffer() };
+      await new Promise((res, rej) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(v, `sh:${Date.now()}-${String(i).padStart(4, '0')}`); tx.oncomplete = res; tx.onerror = tx.onabort = () => rej(tx.error) });
+    }
+  } finally { db.close() }
+}
 self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
+  if (req.method === 'POST' && url.href === abs('share')) {
+    const go = q => Response.redirect(abs('./') + '?shared=' + q, 303);
+    e.respondWith(saveShared(req).then(() => go('1'), () => go('failed')));
+    return;
+  }
   if (req.method !== 'GET' || url.origin !== location.origin || !url.href.startsWith(self.registration.scope)) return;
   const nav = req.mode === 'navigate';
   if (url.search && !nav) return; // straight to the network
