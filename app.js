@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'e8f38acb2d5c16b8'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'b16c74439cf6bb6a'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -864,12 +864,18 @@ async function upRender(busy) {
   $('pset').textContent = set ? 'Change repository' : 'Set up repository';
   if (!busy) drawGallery();
 }
-function openPhotos() { SEL = null; $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
+function openPhotos() { $('ptest').hidden = !(INDEX && INDEX.admin && /Android/.test(navigator.userAgent)); SEL = null; $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
 {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
   $('phint').textContent = ios ? 'Tap Add photos, then Photo Library to pick from your gallery.'
     : /Android/.test(ua) ? 'From your gallery: select photos there, tap Share, then Trips (needs the app on your home screen).' : '';
 }
+$('ptest').addEventListener('click', e => {
+  const b = e.target.closest('[data-pt]'); if (!b) return;
+  const i = document.createElement('input'); i.type = 'file'; i.accept = b.dataset.pt; i.multiple = 'many' in b.dataset; i.hidden = true; document.body.append(i);
+  i.onchange = () => { const all = [...i.files], f = all.filter(x => /^image\//.test(x.type) || /\.(jpe?g|png|heic|heif|webp)$/i.test(x.name)); i.remove(); if (f.length < all.length) toast('Only photos can be added'); addPhotos(f) };
+  i.oncancel = () => i.remove(); i.click();
+});
 $('padd').onclick = () => $('pfile').click();
 $('pfile').addEventListener('change', async e => { const f = [...e.target.files]; e.target.value = ''; await addPhotos(f) });
 $('pnow').onclick = () => { kvSet('uperr', ''); pump() };

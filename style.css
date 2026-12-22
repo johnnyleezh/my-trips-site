@@ -217,3 +217,4 @@ body:has(#selbar:not([hidden])) #toast{bottom:170px}
 .due.next{background:var(--meal);border-color:var(--mealb);color:var(--ink)}
 .due.late{background:var(--red);border-color:var(--red);color:#fff}
 #refresh:disabled::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:orbit .8s linear infinite}
+#ptest{margin:0 4px 6px;font-size:14px}#ptest summary{cursor:pointer;padding:10px 0;font-weight:600;color:var(--redd)}#ptest .b{min-width:48px;justify-content:center}

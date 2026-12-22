@@ -74,6 +74,11 @@
 <div class="pctl">
   <button class="bigbtn" id="padd">Add photos</button>
   <p class="pstat" id="phint"></p>
+  <!-- temporary: which request makes Samsung Internet offer Gallery? (owner on Android only; remove once known) -->
+  <details id="ptest" hidden><summary>Gallery missing? Find which button shows it</summary>
+    <p class="pstat">Tap each button and note the letters whose menu shows Gallery (or opens your photos). Go back without choosing; anything you do choose is added.</p>
+    <div class="btns"><button class="b" data-pt="image/*">A</button><button class="b" data-pt="image/jpeg,image/png,image/webp,image/heic" data-many>B</button><button class="b" data-pt="image/*,video/*" data-many>C</button><button class="b" data-pt="image/jpeg" data-many>D</button><button class="b" data-pt="image/jpeg">E</button><button class="b" data-pt=".jpg,.jpeg,.png,.heic,.webp" data-many>F</button><button class="b" data-pt="" data-many>G</button></div>
+  </details>
   <p class="pstat" id="pstat" role="status"></p>
   <p class="perr" id="perr" role="alert"></p>
   <div class="btns"><button class="b" id="pnow">Upload now</button><button class="b" id="prefresh">Refresh</button><button class="b" id="psel" hidden>Select</button><button class="b" id="pset">Set up repository</button></div>
