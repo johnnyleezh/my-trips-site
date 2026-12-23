@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '0d7111db4a475d35'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '964dad734f25053b'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -9,6 +9,7 @@ const ico = {
   map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>',
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
   show: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 10h10M7 14h6"/></svg>',
+  tel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>',
   cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/></svg>',
 };
 
@@ -290,7 +291,7 @@ $('refresh').onclick = async () => {
 $('backbtn').onclick = () => { location.hash = '#/' };
 
 // (TRIP too: otherwise route() thinks the trip is still on screen, and the PIN screen stays after unlocking)
-const lockMem = () => { KEY = PINK = UP = TRIP = null; TRIPMEM.clear(); $('lb').classList.remove('on') };
+const lockMem = () => { KEY = PINK = UP = TRIP = null; TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = '' };
 let started = false;
 /* ---------- PIN lock for everyone ----------
    The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
@@ -428,7 +429,7 @@ function nowRow(di) {
   let k = -1; D()[di].rows.forEach((r, i) => { const s = startMin(r); if (s != null && s <= min) k = i }); return k;
 }
 function rowHTML(r, i, now) {
-  const cls = [r.travel ? 'tr' : '', r.meal ? 'ml' : '', i === now ? 'now' : ''].join(' ');
+  const cls = [r.travel ? 'tr' : '', r.meal ? 'ml' : '', i === now ? 'now' : '', i < now ? 'past' : ''].join(' ');
   const t = esc(r.time).replace(/–/, '<small>to ') + (r.time.includes('–') ? '</small>' : '');
   let h = `<li class="${cls}" id="r${i}"><div class="t">${t}</div><div class="c">`;
   if (i === now) h += '<span class="tag">Now</span>';
@@ -442,13 +443,75 @@ function rowHTML(r, i, now) {
   if (r.amap || r.imgs) h += `<div class="btns">${r.amap ? `<a class="b map" href="${esc(r.amap)}">${ico.map}Open in Amap</a>` : ''}${ph(r.imgs)}</div>`;
   return h + '</div></li>';
 }
+// bookings needed on day d: flights and trains that day (and just after midnight, for the evening you leave and
+// for a day that runs past midnight), and the hotel. Uses "date" (flights, trains) and "in"/"out" (hotels).
+const bookOpen = {};
+function bookHTML(d) {
+  const next = new Date((dayNum(d.date) + 1) * 864e5).toISOString().slice(0, 10), late = d.pre || d.rows.some(r => r.nextDay);
+  const on = x => x.date && (x.date === d.date || (late && x.date === next)), names = []; let h = '', travel = false;
+  const line = (no, text, small, btns) => `<div class="bk"><b>${esc(no)}</b><div>${text}<div class="note">${small}</div>${btns ? `<div class="btns">${btns}</div>` : ''}</div></div>`;
+  const show = (k, t) => `<button class="b" data-show="${k}">${ico.show}${t}</button>`;
+  for (const f of (TRIP.flights || []).filter(on)) { travel = true; names.push(f.no); const k = regShow(f.ref, f.no, `Booking reference · ${f.route} · ${f.day} ${f.time}`);
+    h += line(f.no, esc(f.route), `${esc(f.day)} · ${esc(f.time)} · Ref. <b>${esc(f.ref)}</b>`, `<button class="b" data-copy="${k}">${ico.copy}Copy ref.</button>${show(k, 'Show')}`) }
+  for (const f of (TRIP.trains || []).filter(on)) { travel = true; names.push(f.no); const k = regShow(f.no, [f.zh, f.time].filter(Boolean).join('\n'), `${f.route} · ${f.day}`);
+    h += line(f.no, esc(f.route), `${esc(f.day)} · ${esc(f.time)}${f.note ? '<br>' + esc(f.note) : ''}`, show(k, 'Show staff')) }
+  for (const o of (TRIP.hotels || []).filter(o => o.in && o.in <= d.date && d.date <= o.out).sort((a, b) => a.in.localeCompare(b.in))) {
+    const what = d.date === o.out ? 'Check out' : d.date === o.in ? 'Check in' : 'Hotel'; if (what !== 'Hotel') travel = true; names.push(o.n.split(',')[0]);
+    const k = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n), c = regShow(o.conf, '', o.n);
+    h += line(what, esc(o.n), `Conf. <b>${esc(o.conf)}</b>${o.name ? ' · ' + esc(o.name) : ''}`, `${o.map ? mapBtn(o.map) : ''}${show(k, 'Show driver')}${o.conf ? `<button class="b" data-copy="${c}">${ico.copy}Copy conf.</button>` : ''}`) }
+  if (!h) return '';
+  const open = bookOpen[d.date] ?? travel;
+  return `<details class="book" data-book="${esc(d.date)}"${open ? ' open' : ''}><summary><b>Bookings</b> <span>${esc(names.join(' · '))}</span></summary>${h}</details>`;
+}
+$('day').addEventListener('toggle', e => { if (e.target.dataset.book) bookOpen[e.target.dataset.book] = e.target.open }, true);
+// phone numbers: "+86 28 8888 9999" is dialled as is; in China it reads 028 8888 9999
+const telCN = t => t ? t.replace(/^\+86 (?=\d{2} )/, '0').replace(/^\+86 /, '') : '';
+const callBtn = (t, label) => `<a class="b" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${ico.tel}${esc(label || 'Call')}</a>`;
+
+/* ---------- "Jump to now": shown when the current stop is out of sight ---------- */
+function drawJump() {
+  const b = $('jump'); if (!TRIP || $('tripview').hidden || !$('plan').classList.contains('on')) { b.hidden = true; return }
+  const ti = todayIdx(); if (ti < 0) { b.hidden = true; return }
+  if (cur !== ti) { b.textContent = 'Go to today'; b.hidden = false; return }
+  const r = document.querySelector('.tl .now'); if (!r) { b.hidden = true; return }
+  const q = r.getBoundingClientRect(), up = q.bottom < 40, down = q.top > innerHeight - 110;
+  b.textContent = (up ? '↑' : '↓') + ' Jump to now'; b.hidden = !(up || down);
+}
+addEventListener('scroll', drawJump, { passive: true }); addEventListener('resize', drawJump);
+$('jump').onclick = () => {
+  const ti = todayIdx(); if (ti < 0) return;
+  if (cur !== ti) { route.did = 0; scrollTo(0, 0); go('day-' + D()[ti].date) }
+  else { const r = document.querySelector('.tl .now'); r && r.scrollIntoView({ block: r.offsetHeight > innerHeight * .7 ? 'start' : 'center', behavior: 'smooth' }) }
+  setTimeout(drawJump, 50);
+};
+
+/* ---------- Help: emergency numbers, hotels, phrases (trip.json "emergency", "phrases"); works offline ---------- */
+const phraseBtns = l => `<div class="phr">${l.map(x => `<button data-show="${regShow(x[0], '', x[1])}"><b>${esc(x[0])}</b>${esc(x[1])}</button>`).join('')}</div>`;
+function renderHelp() {
+  const e = TRIP.emergency || {}, today = nowIn(TRIP.timezone).date; let h = '';
+  if (e.numbers) h += `<div class="sos">${e.numbers.map(x => `<a href="tel:${esc(x.tel)}"><strong>${esc(x.tel)}</strong>${esc(x.n)} <span class="zh">${esc(x.zh)}</span></a>`).join('')}</div>`;
+  if (e.note) h += `<p class="note">${esc(e.note)}</p>`;
+  if (e.phrases) h += phraseBtns(e.phrases);
+  const hs = (TRIP.hotels || []).slice().sort((a, b) => (today >= a.out) - (today >= b.out)); // the hotel you've left goes last
+  if (hs.length) h += '<h3>Hotels</h3>' + hs.map(o => { const k = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n), c = o.tel && regShow('请帮我拨打这个电话', telCN(o.tel) + '\n' + o.zh, 'Please call this number for me');
+    return `<div class="card"><h4>${esc(o.n)}</h4><p class="note" style="margin:0">${esc(o.dates)}${o.tel ? ' · ' + esc(o.tel) : ''}</p><div class="btns">${o.tel ? callBtn(o.tel) : ''}<button class="b" data-show="${k}">${ico.show}Show driver</button>${o.tel ? `<button class="b" data-show="${c}">${ico.show}Ask someone to call</button>` : ''}</div></div>` }).join('');
+  h += '<h3>Other contacts</h3>' + (e.contacts || []).map(x => `<div class="card"><h4>${esc(x.n)}</h4><p class="note" style="margin:0">${esc(x.tel)}${x.note ? ' · ' + esc(x.note) : ''}</p><div class="btns">${callBtn(x.tel)}</div></div>`).join('')
+    + (e.insurer ? `<div class="card"><h4>${esc(e.insurer.n)}</h4><p class="note" style="margin:0">${esc(e.insurer.tel)}${e.insurer.policy ? ' · Policy ' + esc(e.insurer.policy) : ''}</p><div class="btns">${callBtn(e.insurer.tel)}</div></div>` : '<p class="note">Your travel insurer’s hotline isn’t added yet. Keep the policy handy.</p>');
+  for (const [g, l] of Object.entries(TRIP.phrases || {})) h += `<h3>${esc(g)}</h3>` + phraseBtns(l);
+  $('helpbody').innerHTML = h;
+}
+function helpSheet(on) { if (on) { if (!TRIP) return; renderHelp(); $('help').hidden = false; $('help').querySelector('.panel').scrollTop = 0; $('helpx').focus() } else { $('help').hidden = true; if (!$('tripview').hidden) $('helpbtn').focus() } }
+$('helpbtn').onclick = () => helpSheet(true);
+$('help').addEventListener('click', e => { if (e.target.closest('[data-helpclose]')) helpSheet(false) });
+
 function renderStrip() { const ti = todayIdx(); $('strip').innerHTML = D().map((d, i) => `<button data-d="${i}" aria-current="${i === cur}" class="${i === ti ? 'today' : ''}"><span>${esc(d.dow)}</span><strong>${+d.date.slice(8)}</strong><em>${esc(d.short || d.city)}</em></button>`).join('') }
 function renderDay() {
   const d = D()[cur], now = nowRow(cur);
-  $('day').innerHTML = `<div class="dayhead"><div><div class="city">${esc(fmtDay(d.date))} · ${esc(d.city)}</div><h2>${md(d.title)}</h2></div><div class="navbtns"><button id="pv" aria-label="Previous day">‹</button><button id="nx" aria-label="Next day">›</button></div></div><ol class="tl">${d.rows.map((r, i) => rowHTML(r, i, now)).join('')}</ol>`
+  $('day').innerHTML = `<div class="dayhead"><div><div class="city">${esc(fmtDay(d.date))} · ${esc(d.city)}</div><h2>${md(d.title)}</h2></div><div class="navbtns"><button id="pv" aria-label="Previous day">‹</button><button id="nx" aria-label="Next day">›</button></div></div>${bookHTML(d)}<ol class="tl">${d.rows.map((r, i) => rowHTML(r, i, now)).join('')}</ol>`
     + (d.photos && d.photos.length ? `<p class="photos">Photos: ${d.photos.map(p => `<a href="${esc(p.u)}" target="_blank" rel="noopener">${esc(p.n)}</a>`).join('')}</p>` : '');
   $('pv').disabled = cur === 0; $('nx').disabled = cur === D().length - 1;
   $('pv').onclick = () => go('day-' + D()[cur - 1].date); $('nx').onclick = () => go('day-' + D()[cur + 1].date);
+  drawJump();
 }
 function renderHeader() {
   const n = nowIn(TRIP.timezone), ti = todayIdx(); const dd = dayNum(TRIP.start) - dayNum(n.date);
@@ -466,7 +529,7 @@ function renderHeader() {
 function renderStay() {
   let h = '';
   if (TRIP.hotels?.length) h += `<h3>Hotels</h3>` + TRIP.hotels.map(o => { const k = regShow(o.zh, o.az, o.n);
-    return `<div class="card"><h4>${esc(o.n)}</h4><div class="zh" style="font-size:18px;font-weight:700">${esc(o.zh)}</div><p class="zh" style="margin:2px 0">${esc(o.az)}</p><p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${esc(o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}</dl><div class="btns">${o.map ? `<a class="b map" href="${esc(o.map)}">${ico.map}Open in Amap</a>` : ''}${showBtns(k)}<button class="b" data-copy="${k}" data-what="az">${ico.copy}Copy address</button></div></div>` }).join('');
+    return `<div class="card"><h4>${esc(o.n)}</h4><div class="zh" style="font-size:18px;font-weight:700">${esc(o.zh)}</div><p class="zh" style="margin:2px 0">${esc(o.az)}</p><p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${esc(o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}${o.tel ? `<dt>Phone</dt><dd>${esc(o.tel)}</dd>` : ''}</dl><div class="btns">${o.map ? `<a class="b map" href="${esc(o.map)}">${ico.map}Open in Amap</a>` : ''}${showBtns(k)}<button class="b" data-copy="${k}" data-what="az">${ico.copy}Copy address</button>${o.tel ? callBtn(o.tel) : ''}</div></div>` }).join('');
   if (TRIP.flights?.length) h += `<h3>${esc(TRIP.flightsTitle || 'Flights')}</h3><div class="card">` + TRIP.flights.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span></span><span class="w">${esc(f.ref)}</span></div>`).join('') + `</div>`;
   if (TRIP.trains?.length) h += `<h3>Trains</h3><div class="card">` + TRIP.trains.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span>${f.note ? `<br><span class="w">${esc(f.note)}</span>` : ''}</span><span></span></div>`).join('') + `</div>` + (TRIP.trainsNote ? `<p class="note">${esc(TRIP.trainsNote)}</p>` : '');
   $('stay').innerHTML = h || '<p class="note">Nothing here yet.</p>';
@@ -474,6 +537,7 @@ function renderStay() {
 function renderFood() {
   let h = (TRIP.mustTry || []).map(m => `<h3>${esc(m.title)}</h3><div class="card">${m.zh ? `<div class="dp">${esc(m.zh)}</div>` : ''}<p class="note">${esc(m.note)}</p><div class="btns">${ph(m.imgs)}</div></div>`).join('');
   if (TRIP.spice) h += `<h3>Spice level</h3><p class="note" style="margin-top:-4px">${esc(TRIP.spice.note)}</p><div class="spice">` + TRIP.spice.levels.map(x => `<button data-show="${regShow(x[0], '', x[1] + ' spice')}"><b>${esc(x[0])}</b>${esc(x[1])}</button>`).join('') + '</div>';
+  if (TRIP.phrases?.Eating) h += '<h3>Phrases to show staff</h3>' + phraseBtns(TRIP.phrases.Eating);
   h += Object.entries(TRIP.food || {}).map(([city, rows]) => `<h3>${esc(city)}</h3><div class="food">` + rows.map(r => { const zh = zhOf(r.name); return `<div class="fi"><b>${esc(r.name)}</b><span class="note">${esc(r.where)}${r.price && r.price !== '—' ? ' · ~¥' + esc(r.price) : ''}</span><div>${esc(r.order)}</div>${zh || r.amap ? `<div class="btns">${r.amap ? mapBtn(r.amap) : ''}${zh ? showBtns(regShow(zh, '', r.name.replace(/\s*\([^)]*\)/, ''))) : ''}</div>` : ''}</div>` }).join('') + '</div>').join('');
   if (TRIP.foodNote) h += `<p class="note" style="margin-top:14px">${esc(TRIP.foodNote)}</p>`;
   $('food').innerHTML = h || '<p class="note">Nothing here yet.</p>';
@@ -536,7 +600,16 @@ function tickNote() {
     : wait ? saved + 'Syncing…'
     : s ? 'Shared with everyone. Synced at ' + new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.' : 'Shared with everyone. Checking for changes…';
 }
-function drawTicks() { const d = getTicks(TRIP_ID); $('todo').querySelectorAll('[data-i]').forEach(x => { x.checked = !!(d[x.dataset.i] || {}).v }); drawDue(); tickNote() }
+function drawTicks() { const d = getTicks(TRIP_ID); $('todo').querySelectorAll('[data-i]').forEach(x => { x.checked = !!(d[x.dataset.i] || {}).v }); drawDue(); drawDone(); tickNote() }
+// ticked items are tucked away (a moment after ticking, so a slip can be undone); the button shows them
+let showDone = false; const justTicked = new Set();
+function drawDone() {
+  const all = [...$('todo').querySelectorAll('[data-i]')], done = all.filter(x => x.checked).length, left = all.length - done;
+  all.forEach(x => { x.closest('label').hidden = x.checked && !showDone && !justTicked.has(x.dataset.i) });
+  $('todo').querySelectorAll('h4').forEach(h => { let n = h.nextElementSibling, any = false; while (n && n.tagName === 'LABEL') { if (!n.hidden) any = true; n = n.nextElementSibling } h.hidden = !any });
+  if (!$('todoleft')) return; $('todoleft').textContent = !all.length ? '' : left ? `${left} of ${all.length} left` : 'All done';
+  $('tododone').hidden = !done; $('tododone').textContent = (showDone ? 'Hide ' : 'Show ') + `${done} done`;
+}
 // "due" dates on items not ticked yet: overdue ones in red, the next one highlighted
 function drawDue() {
   if (!TRIP) return;
@@ -549,14 +622,14 @@ function drawDue() {
   });
 }
 function renderTodo() {
-  let g = null, h = '<h3>To-do</h3><div class="todo">'; moveOldTicks();
+  let g = null, h = '<div class="todohead"><h3>To-do</h3><span id="todoleft" role="status"></span></div><div class="todo">'; moveOldTicks();
   (TRIP.todo || []).forEach(t => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${esc(todoId(t))}"><span>${t.due ? `<em class="due" data-due="${esc(todoId(t))}"></em>` : ''}${esc(t.t)}</span></label>` });
-  $('todo').innerHTML = h + '</div><p class="note" id="ticknote"></p>'; drawTicks();
+  $('todo').innerHTML = h + '</div><div class="btns"><button class="b" id="tododone" hidden></button></div><p class="note" id="ticknote"></p>'; $('tododone').onclick = () => { showDone = !showDone; drawDone() }; drawTicks();
 }
 let tickTimer = null;
 $('todo').addEventListener('change', e => {
   const i = e.target.dataset.i; if (i == null) return; const d = getTicks(TRIP_ID), id = TRIP_ID;
-  d[i] = { v: e.target.checked, t: Math.max(Date.now(), ((d[i] || {}).t || 0) + 1) }; lsSet('ticks:' + id, d); pendTicks(id, true); drawDue(); tickNote();
+  d[i] = { v: e.target.checked, t: Math.max(Date.now(), ((d[i] || {}).t || 0) + 1) }; lsSet('ticks:' + id, d); pendTicks(id, true); if (e.target.checked) { justTicked.add(i); setTimeout(() => { justTicked.delete(i); drawDone() }, 1500) } drawDue(); drawDone(); tickNote();
   clearTimeout(tickTimer); tickTimer = setTimeout(syncPending, 1000); // a few quick ticks go up together
 });
 
@@ -575,7 +648,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && KE
 
 function openTrip() {
   SHOWS = []; document.documentElement.style.setProperty('--accent', TRIP.accent || '#c4261a');
-  document.title = TRIP.title; $('ttitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
+  document.title = TRIP.title; $('ttitle').textContent = $('tbtitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
   $('tfoot').textContent = [TRIP.source, TRIP.timezoneNote].filter(Boolean).join(' ');
   const ti = todayIdx(); cur = ti >= 0 ? ti : 0; route.did = 0;
   renderHeader(); renderStay(); renderFood(); renderTodo();
@@ -590,7 +663,7 @@ function showSub(h) {
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.t === t));
   $('strip').style.display = t === 'plan' ? '' : 'none';
   if (t === 'plan') { renderStrip(); renderDay(); const sb = $('strip').querySelector('[aria-current=true]'); sb && sb.scrollIntoView({ inline: 'center', block: 'nearest' }); const nr = document.querySelector('.tl .now'); nr && !route.did && (route.did = 1, nr.scrollIntoView({ block: 'center' })) }
-  if (t === 'photos') openPhotos();
+  drawJump(); if (t === 'photos') openPhotos();
   if (t === 'todo') syncTicks(TRIP_ID);
 }
 
@@ -608,8 +681,8 @@ document.addEventListener('click', async e => {
 });
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { $('show').classList.remove('on'); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
-  if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on')) {
+  if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('help').hidden) helpSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
+  if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on') && $('help').hidden) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
   }
@@ -858,9 +931,12 @@ async function upRender(busy) {
   const badge = document.querySelector('#tabs [data-t=photos] i'); if (badge) { badge.textContent = waiting || ''; badge.hidden = !waiting }
   if (!$('photos').classList.contains('on')) return;
   const pinned = builtin || !!(await kvGet('pin') || await kvGet('nopin'));
-  $('pstat').textContent = !pinned ? 'Backup needs the app to remember this phone: use Lock › Forget this phone, then unlock with “Remember on this phone” ticked. Photos you add now wait here.'
+  // no backup for this passphrase (the travel companion's): say so instead of asking for a token they don't have
+  const none = !set && !(INDEX && INDEX.admin); for (const x of ['padd', 'phint', 'prefresh', 'gallery', 'gerr']) $(x).hidden = none && !(x === 'gallery' && waiting);
+  $('pstat').textContent = none ? 'Photo sharing isn’t set up for your passphrase, so please keep your photos in your phone’s own gallery.' + (waiting ? ` ${waiting} added earlier ${waiting > 1 ? 'are' : 'is'} only on this phone.` : '')
+    : !pinned ? 'Backup needs the app to remember this phone: use Lock › Forget this phone, then unlock with “Remember on this phone” ticked. Photos you add now wait here.'
     : busy || [waiting ? `${waiting} waiting on this phone` : 'All uploaded', `${done} uploaded from this phone`].join(' · ') + (set ? builtin ? ` · ${UP ? UP.repo : INDEX.photos.repo}` : '' : '. Set up the repository to start uploading.');
-  $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned || builtin;
+  $('perr').textContent = err || ''; $('pnow').hidden = !waiting || !set || !pinned; $('pset').hidden = !pinned || builtin || none;
   $('pset').textContent = set ? 'Change repository' : 'Set up repository';
   if (!busy) drawGallery();
 }

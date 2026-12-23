@@ -197,8 +197,8 @@ h3{font-size:20px;margin:26px 0 10px}
 #lbs .del{color:#c4261a}
 #photos{padding-bottom:64px}
 body:has(#selbar:not([hidden])) #toast{bottom:170px}
-#status{padding-right:106px}#status span{display:inline-block}
-#tripview .clock{font-size:14px;padding-right:106px}
+#status span{display:inline-block}
+#tripview .clock{padding-right:0}
 .fi .btns{gap:6px}.fi .b{padding:0 10px;font-size:13px}
 /* loading: fades in after a moment, so quick opens don't flash it */
 #loading{min-height:100dvh;display:grid;place-content:center;justify-items:center;gap:14px;color:var(--mute);animation:fadein .25s .15s backwards}
@@ -217,3 +217,23 @@ body:has(#selbar:not([hidden])) #toast{bottom:170px}
 .due.next{background:var(--meal);border-color:var(--mealb);color:var(--ink)}
 .due.late{background:var(--red);border-color:var(--red);color:#fff}
 #refresh:disabled::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:orbit .8s linear infinite}
+/* trip top bar; on every tab but Plan the header is only this bar, and stays in reach */
+#tripview .topbar{display:flex;align-items:center;gap:10px;margin-bottom:12px;position:relative;z-index:1}#tripview .topbar .hdrbtn{position:static;flex:none}
+#helpbtn{margin-left:auto}#tbtitle{display:none;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+body:not([data-t=plan]) #tripview header{position:sticky;top:0;z-index:6;padding-top:max(10px,env(safe-area-inset-top,0px));padding-bottom:10px}
+body:not([data-t=plan]) #tripview .topbar{margin-bottom:0}
+body:not([data-t=plan]) #tripview :is(.hpad,.hills,#backbtn span){display:none}
+body:not([data-t=plan]) #tripview #backbtn{padding:0 11px}body:not([data-t=plan]) #tbtitle{display:block}
+body:not([data-t=plan]) #tripview main{padding-top:4px}
+.tl .past{opacity:.55}
+#jump{position:fixed;right:16px;bottom:calc(74px + env(safe-area-inset-bottom,0px));z-index:4;background:var(--ink);color:var(--bg);border-color:var(--ink);box-shadow:0 4px 16px rgba(0,0,0,.25);min-height:44px}
+.book{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 14px;margin-bottom:14px}
+.book summary{cursor:pointer;padding:12px 0;font-size:14px}.book summary span{color:var(--mute)}
+.bk{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}.bk>b{font-size:14px}.bk .note{margin-top:2px}.bk .b{padding:0 11px;font-size:13px}
+#help .panel{max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;padding-top:0}
+.helphead{position:sticky;top:0;background:var(--card);display:flex;justify-content:space-between;align-items:center;padding:14px 0 10px;z-index:1}.helphead h2{margin:0;font-size:22px}
+.sos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.sos a{display:grid;justify-items:center;background:#c4261a;color:#fff;text-decoration:none;border-radius:14px;padding:12px 4px;font-size:14px;font-weight:600}.sos strong{font-size:28px;line-height:1.2}
+.phr{display:grid;gap:8px;margin-top:8px}.phr button{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--mute);font-size:14px}.phr b{display:block;font-family:var(--zh);font-size:18px;color:var(--ink)}
+#show{z-index:45}#show .sub{white-space:pre-line}
+.todohead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}#todoleft{color:var(--mute);font-weight:600;font-size:14px}
