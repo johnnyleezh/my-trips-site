@@ -261,3 +261,6 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 .fr .ft{font-weight:800;font-size:13px;padding-top:1px}.fr small{display:block;color:var(--mute);font-size:13px;margin-top:4px}
 .tl .hit{opacity:1}.hit .c{box-shadow:0 0 0 3px #f2b705;border-radius:14px}.tr.hit .c{padding:6px 10px}
 #lbs img.qr{width:min(84vw,380px);height:auto;background:#fff;padding:20px;image-rendering:pixelated}#lbs .qr+figcaption{font-size:18px}
+/* the page behind stays still while photos, the staff page or a sheet are open; #lbs still swipes sideways and zooms */
+html:has(#lb.on,#show.on,.sheet:not([hidden])){overflow:hidden}
+#lb,#show,.sheet .scrim{overscroll-behavior:contain;touch-action:pinch-zoom}#lbs{overscroll-behavior:contain;touch-action:pan-x pinch-zoom}

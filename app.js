@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'cdae248a6739d0cd'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '25ed68b1fe84d765'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -513,7 +513,7 @@ function renderHelp() {
   for (const [g, l] of Object.entries(TRIP.phrases || {})) h += `<h3>${esc(g)}</h3>` + phraseBtns(l);
   $('helpbody').innerHTML = h;
 }
-function helpSheet(on) { if (on) { if (!TRIP) return; renderHelp(); $('help').hidden = false; $('help').querySelector('.panel').scrollTop = 0; $('helpx').focus() } else { $('help').hidden = true; if (!$('tripview').hidden) $('helpbtn').focus() } }
+function helpSheet(on) { if (on) { if (!TRIP) return; renderHelp(); $('help').hidden = false; $('help').querySelector('.panel').scrollTop = 0; $('helpx').focus() } else { $('help').hidden = true; if (!$('tripview').hidden) $('helpbtn').focus({ preventScroll: true }) } }
 $('helpbtn').onclick = () => helpSheet(true);
 $('help').addEventListener('click', e => { if (e.target.closest('[data-helpclose]')) helpSheet(false) });
 
