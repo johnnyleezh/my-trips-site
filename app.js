@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '964dad734f25053b'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '74f6e7166d414cc2'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -828,15 +828,16 @@ async function ghGet(c, path, raw) {
 }
 const fileUrl = p => 'contents/' + p.split('/').map(encodeURIComponent).join('/');
 let GAL = [], GTRIP = null, gerr = '';
+const newestFirst = l => [...l].sort((a, b) => a.p < b.p ? 1 : a.p > b.p ? -1 : 0); // the path starts with the date and time
 async function loadGallery() {
-  const trip = TRIP_ID; if (GTRIP !== trip) { GAL = (await kvGet('gl:' + trip)) || []; GTRIP = trip; drawGallery() }
+  const trip = TRIP_ID; if (GTRIP !== trip) { GAL = newestFirst((await kvGet('gl:' + trip)) || []); GTRIP = trip; drawGallery() }
   const c = await upLoad(); if (!c) { gerr = ''; return drawGallery() }
   try {
     const t = await ghGet(c, 'git/trees/HEAD?recursive=1'), pre = `photos/${trip}/`;
     const thumbs = new Map(t.tree.filter(x => x.path.startsWith('thumbs/' + trip + '/')).map(x => [x.path, x.sha]));
     const list = t.tree.filter(x => x.type === 'blob' && x.path.startsWith(pre) && !x.path.includes('/.'))
       .map(x => ({ p: x.path, sha: x.sha, size: x.size, th: thumbs.has(thumbPath(x.path)), ts: thumbs.get(thumbPath(x.path)) || null })).sort((a, b) => a.p.localeCompare(b.p));
-    if (GTRIP !== trip) return; GAL = list; gerr = t.truncated ? 'The repository is very large; some photos may be missing here.' : ''; await kvSet('gl:' + trip, list);
+    if (GTRIP !== trip) return; GAL = newestFirst(list); gerr = t.truncated ? 'The repository is very large; some photos may be missing here.' : ''; await kvSet('gl:' + trip, list);
   } catch (e) { gerr = e.status === 409 ? '' /* empty repository */ : upWhy(e, c).replace('Upload failed', 'Couldn’t load the photos').replace('can’t write to', 'can’t open') + (GAL.length ? ' Showing the last saved list.' : '') }
   drawGallery();
 }
@@ -846,11 +847,12 @@ async function drawGallery() {
   if (!TRIP_ID || !$('photos').classList.contains('on')) return;
   qurls.forEach(u => URL.revokeObjectURL(u)); qurls = [];
   const waiting = []; for (const k of await qKeys()) { const it = await kvGet(k); if (it && it.name.startsWith(`photos/${TRIP_ID}/`)) waiting.push({ ...it, k }) }
+  waiting.sort((a, b) => a.name < b.name ? 1 : -1);
   const on = id => SEL && SEL.has(id) ? ' sel" aria-pressed="true' : SEL ? '" aria-pressed="false' : '';
   let h = '';
   if (waiting.length) h += `<h3>Waiting to upload</h3><div class="grid">` + waiting.map(it => { const u = it.thumb ? URL.createObjectURL(new Blob([it.thumb], { type: 'image/jpeg' })) : ''; if (u) qurls.push(u); return `<button class="ph wait${on('q:' + it.k)}" data-sk="q:${esc(it.k)}" aria-label="Waiting: ${esc(origName(it.name))}">${u ? `<img src="${u}" alt="">` : `<span>${esc(origName(it.name))}</span>`}</button>` }).join('') + '</div>';
   const days = {}; GAL.forEach((x, i) => { const d = x.p.split('/')[2]; (days[d] = days[d] || []).push(i) });
-  h += Object.keys(days).sort().map(d => `<h3>${esc(dayLabel(d))} <small>${days[d].length}</small></h3><div class="grid">` + days[d].map(i => `<button class="ph${on('g:' + GAL[i].sha)}" data-gi="${i}" data-sk="g:${GAL[i].sha}" aria-label="Photo ${esc(origName(GAL[i].p))}"><img alt="" data-sha="${GAL[i].sha}"></button>`).join('') + '</div>').join('');
+  h += Object.keys(days).sort().reverse().map(d => `<h3>${esc(dayLabel(d))} <small>${days[d].length}</small></h3><div class="grid">` + days[d].map(i => `<button class="ph${on('g:' + GAL[i].sha)}" data-gi="${i}" data-sk="g:${GAL[i].sha}" aria-label="Photo ${esc(origName(GAL[i].p))}"><img alt="" data-sha="${GAL[i].sha}"></button>`).join('') + '</div>').join('');
   if (!h) h = `<p class="note">${(await upLoad()) ? 'No photos for this trip yet.' : 'Set up the repository to see and upload photos.'}</p>`;
   $('gallery').innerHTML = h; $('gerr').textContent = gerr; selBar();
   $('gallery').querySelectorAll('img[data-sha]').forEach(im => thumbIO.observe(im));
