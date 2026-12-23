@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '74f6e7166d414cc2'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'b691d0f01ddd9542'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
@@ -185,7 +185,8 @@ const pinField = () => $('pinin');
 function pinScreen(title, note, onDone, onCancel) {
   screen('pin'); $('pintitle').textContent = title; $('pinnote').textContent = note; $('pinerr').textContent = '';
   pinScreen.cancel = onCancel; $('pincancel').hidden = !onCancel;
-  $('pinforgot').hidden = !!PENDING || !!onCancel; const f = pinField(); f.value = ''; f.disabled = false; drawDots(); f.focus(); pinScreen.done = onDone;
+  $('pinforgot').hidden = $('pinupd').hidden = !!PENDING || !!onCancel; // not while a PIN is being chosen: a reload would lose it
+  const f = pinField(); f.value = ''; f.disabled = false; drawDots(); f.focus(); pinScreen.done = onDone;
 }
 function drawDots() { const n = pinField().value.length; $('pindots').innerHTML = Array.from({ length: 6 }, (_, i) => `<i class="${i < n ? 'on' : ''}"></i>`).join('') }
 pinField().addEventListener('input', async () => {
@@ -263,8 +264,9 @@ $('lockbtn').onclick = async () => {
   delete $('lockbtn').dataset.sure; $('lockbtn').querySelector('b').textContent = 'Forget this phone';
   sheet(false); await forget(); location.hash = ''; screen('lock'); $('lockerr').textContent = 'This phone has forgotten the key and PIN.';
 };
-$('refresh').onclick = async () => {
-  const btn = $('refresh'); btn.disabled = true; toast('Downloading the latest version…');
+// on the trip list, and on the passphrase and PIN screens (nothing here may need the key: INDEX can be null)
+$('refresh').onclick = $('lockupd').onclick = $('pinupd').onclick = async e => {
+  const btn = e.currentTarget; btn.disabled = true; toast('Downloading the latest version…');
   try {
     // 1. make sure we are online
     const r = await fetch('site.json?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('offline');
@@ -277,7 +279,7 @@ $('refresh').onclick = async () => {
       const res = await new Promise(resolve => {
         setTimeout(() => resolve({ ok: false, error: 'timed out' }), 120000);
         if (w) { const st = () => { if (w.state === 'activated') resolve({ ok: true }); if (w.state === 'redundant') resolve({ ok: false, error: 'download didn’t finish, try again in a minute' }) }; w.addEventListener('statechange', st); st(); return }
-        const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(e.data); reg.active.postMessage({ type: 'refresh', extra: INDEX.trips.map(t => 'trips/' + t.id + '.bin') }, [ch.port2]);
+        const ch = new MessageChannel(); ch.port1.onmessage = e => resolve(e.data); reg.active.postMessage({ type: 'refresh' }, [ch.port2]);
       });
       if (!res.ok) throw new Error(res.error);
     }

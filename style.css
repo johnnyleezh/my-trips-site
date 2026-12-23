@@ -216,7 +216,7 @@ body:has(#selbar:not([hidden])) #toast{bottom:170px}
 .due{display:table;font-style:normal;font-size:12px;font-weight:700;color:var(--mute);border:1px solid var(--line);border-radius:6px;padding:1px 7px;margin-bottom:4px}
 .due.next{background:var(--meal);border-color:var(--mealb);color:var(--ink)}
 .due.late{background:var(--red);border-color:var(--red);color:#fff}
-#refresh:disabled::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:orbit .8s linear infinite}
+:is(#refresh,.upd):disabled::before{content:"";width:14px;height:14px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:orbit .8s linear infinite}
 /* trip top bar; on every tab but Plan the header is only this bar, and stays in reach */
 #tripview .topbar{display:flex;align-items:center;gap:10px;margin-bottom:12px;position:relative;z-index:1}#tripview .topbar .hdrbtn{position:static;flex:none}
 #helpbtn{margin-left:auto}#tbtitle{display:none;font-size:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -237,3 +237,4 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 .phr{display:grid;gap:8px;margin-top:8px}.phr button{text-align:left;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;color:var(--mute);font-size:14px}.phr b{display:block;font-family:var(--zh);font-size:18px;color:var(--ink)}
 #show{z-index:45}#show .sub{white-space:pre-line}
 .todohead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}#todoleft{color:var(--mute);font-weight:600;font-size:14px}
+#lock .upd{align-self:center;margin-top:28px}#pin .upd{margin-top:12px}
