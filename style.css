@@ -252,3 +252,11 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 .live #nowcard{margin-top:0;padding:10px 14px}.live #nowcard b{font-size:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .live[data-t=plan] .hpad{padding-bottom:76px}
 #home #homeclock{padding-right:160px}#home .hdrbtn.themebtn{right:calc(max(16px,env(safe-area-inset-right,0px)) + 92px)}
+/* search the plan */
+#find{display:flex;gap:8px;margin:4px 0 14px}#find input{flex:1;font:inherit;font-size:16px;min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line);background:var(--card);color:var(--ink);-webkit-appearance:none;appearance:none}
+#find input::-webkit-search-cancel-button{display:none}#find input::placeholder{color:var(--mute);opacity:1}#find .b{min-height:44px}
+#found{min-height:60dvh}#found mark{background:#f2b705;color:#1d1512;border-radius:3px}
+.fd,.fr{display:block;width:100%;text-align:left;border:0;background:none;padding:14px 0 6px}.fd b{display:block;font-size:14px;color:var(--redd)}.fd span{font-weight:700}
+.fr{display:grid;grid-template-columns:76px minmax(0,1fr);gap:12px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 14px;margin-top:8px;font-size:15px}
+.fr .ft{font-weight:800;font-size:13px;padding-top:1px}.fr small{display:block;color:var(--mute);font-size:13px;margin-top:4px}
+.tl .hit{opacity:1}.hit .c{box-shadow:0 0 0 3px #f2b705;border-radius:14px}.tr.hit .c{padding:6px 10px}

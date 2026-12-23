@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '5c5abcec1429b110'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'f16f067605705388'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -140,7 +140,7 @@ async function newVersion() {
     INDEX = await getIndex(); if (!(await pinPolicy())) return;
     if (TRIP && !$('tripview').hidden) {
       keepUp(); const trip = await getTrip(TRIP_ID), y = scrollY, sub = location.hash.split('/')[2] || '';
-      TRIP = trip; openTrip(); route.did = 1; showSub(sub); scrollTo(0, y);
+      const q = $('q').value; TRIP = trip; openTrip(); route.did = 1; showSub(sub); if (q) { $('q').value = q; drawFound() } scrollTo(0, y);
     } else if (!$('home').hidden) renderHome();
     toast('Updated to the latest version');
   } catch (e) { reloadDue = true }
@@ -299,7 +299,7 @@ $('refresh').onclick = $('lockupd').onclick = $('pinupd').onclick = async e => {
 $('backbtn').onclick = () => { location.hash = '#/' };
 
 // (TRIP too: otherwise route() thinks the trip is still on screen, and the PIN screen stays after unlocking)
-const lockMem = () => { KEY = PINK = UP = TRIP = null; TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = '' };
+const lockMem = () => { KEY = PINK = UP = TRIP = null; clearFind(); TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = '' };
 let started = false;
 /* ---------- PIN lock for everyone ----------
    The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
@@ -482,7 +482,7 @@ const callBtn = (t, label) => `<a class="b" href="tel:${esc(t.replace(/[^\d+]/g,
 /* ---------- "Jump to now": shown when the current stop is out of sight ---------- */
 function drawJump() {
   const b = $('jump'); if (!TRIP || $('tripview').hidden || !$('plan').classList.contains('on')) { b.hidden = true; return }
-  const ti = todayIdx(); if (ti < 0) { b.hidden = true; return }
+  const ti = todayIdx(); if (ti < 0 || !$('found').hidden) { b.hidden = true; return }
   if (cur !== ti) { b.textContent = 'Go to today'; b.hidden = false; return }
   const r = document.querySelector('.tl .now'); if (!r) { b.hidden = true; return }
   const q = r.getBoundingClientRect(), up = q.bottom < 40, down = q.top > innerHeight - 110;
@@ -524,6 +524,54 @@ function renderDay() {
   $('pv').onclick = () => go('day-' + D()[cur - 1].date); $('nx').onclick = () => go('day-' + D()[cur + 1].date);
   drawJump();
 }
+/* ---------- search the plan: every day's stops, in English or Chinese; works offline ---------- */
+// lower case, without accents, straight quotes: one character in, one out, so matches can be marked in the original
+const fold = s => [...String(s ?? '')].map(c => { const f = c.normalize('NFD')[0].toLowerCase(); return f.length === c.length ? f : c }).join('').replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\u00a0/g, ' ');
+// each word as a pattern that also passes over ' and -, so "laoer" finds "Lao'er"
+const findWords = () => fold($('q').value).split(/[\s,]+/).map(w => w.replace(/['-]/g, '')).filter(Boolean).map(w => ({ w, re: new RegExp([...w].map(c => c.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&')).join("['-]?"), 'g') }));
+const has = (text, x) => text.search(x.re) >= 0;
+function markWords(s, words) {
+  const f = fold(s), on = new Array(s.length).fill(false); let h = '', was = false;
+  for (const x of words) for (const m of f.matchAll(x.re)) on.fill(true, m.index, m.index + m[0].length);
+  for (let i = 0; i < s.length; i++) { if (on[i] !== was) { h += on[i] ? '<mark>' : '</mark>'; was = on[i] } h += esc(s[i]) }
+  return h + (was ? '</mark>' : '');
+}
+const plain = s => t12(s).replace(/\*\*/g, '');
+function drawFound() {
+  const words = findWords(), on = words.length > 0; $('qx').hidden = !$('q').value; $('found').hidden = !on; $('day').hidden = on; drawJump();
+  if (!on) { $('found').innerHTML = ''; return }
+  // only days, dates and months typed, with at least one name among them
+  const onlyDate = words.some(x => /\D/.test(x.w)) && words.every(x => /^(\d{1,2}|mon(day)?|tue(sday)?|wed(nesday)?|thu(rsday)?|fri(day)?|sat(urday)?|sun(day)?|jan(uary)?|feb(ruary)?|mar(ch)?|apr(il)?|may|june?|july?|aug(ust)?|sept?(ember)?|oct(ober)?|nov(ember)?|dec(ember)?)$/.test(x.w));
+  let h = '', n = 0;
+  D().forEach((d, di) => {
+    const at = new Date(d.date + 'T00:00:00Z'), long = o => at.toLocaleDateString('en-GB', { timeZone: 'UTC', ...o }), date = fold([fmtDay(d.date), long({ weekday: 'long' }), long({ month: 'long' })].join(' '));
+    const day = fold([date, dayName(di), d.city, d.title].join(' ')), dates = date.split(/[\s,]+/); let l = '';
+    // "15 jan" or "friday" asks for the day itself, not for every stop with a 15 in it
+    if (!onlyDate) d.rows.forEach((r, i) => {
+      const e = r.eat, extra = e ? [e.t, e.dp, ...e.dishes, ...e.notes].filter(Boolean).map(plain) : [], main = r.main.map(plain).join(' '), text = fold([t12(r.time), main, ...extra].join(' '));
+      // all words must be there; the day's own words ("fri", "chongqing") help narrow, but don't list every stop
+      if (!words.some(x => has(text, x)) || !words.every(x => has(text, x) || has(day, x))) return;
+      const more = extra.filter(t => words.some(x => has(fold(t), x) && !has(fold(main), x))); n++;
+      l += `<button class="fr" data-day="${esc(d.date)}" data-row="${i}"><span class="ft">${et(r.time)}</span><span>${markWords(main, words)}${more.map(x => `<small>${markWords(x, words)}</small>`).join('')}</span></button>`;
+    });
+    if (!l && !(onlyDate ? words.every(x => dates.includes(x.w)) : words.every(x => has(day, x)))) return;
+    h += `<button class="fd" data-day="${esc(d.date)}"><b>${esc(fmtDay(d.date))} · ${esc(d.city)}</b><span>${markWords(plain(d.title), words)}</span></button>${l}`; if (!l) n++;
+  });
+  $('found').innerHTML = `<p class="note" role="status">${n ? `${n} result${n > 1 ? 's' : ''}` : 'Nothing in the plan matches. Try fewer letters, or the Chinese name.'}</p>` + h;
+}
+function clearFind() { $('q').value = ''; drawFound() }
+$('q').addEventListener('input', drawFound);
+$('q').addEventListener('keydown', e => { if (e.key === 'Escape') clearFind() });
+$('find').onsubmit = e => { e.preventDefault(); $('q').blur() }; // the keyboard's Search key only puts the keyboard away
+$('qx').onclick = () => { clearFind(); $('q').focus() };
+$('found').addEventListener('click', e => {
+  const b = e.target.closest('[data-day]'); if (!b) return; const { day, row } = b.dataset, words = findWords();
+  if (row != null) { const x = D().find(d => d.date === day).rows[row].eat; if (x && x.dp && words.some(k => has(fold([...x.dishes, ...x.notes].map(plain).join(' ')), k))) foldOpen[day + '/' + row] = true }
+  route.did = 1; $('q').blur(); go('day-' + day);
+  const r = row != null ? $('r' + row) : $('day'); if (row != null) r.classList.add('hit');
+  r.scrollIntoView({ block: row != null && r.offsetHeight < innerHeight * .7 ? 'center' : 'start' }); drawJump();
+});
+
 // the top bar: the trip's name; during the trip the day and time, and the big header is not shown (body.live)
 function drawBar() {
   const ti = todayIdx(), live = ti >= 0 && !D()[ti].pre, b = $('tbtitle'); document.body.classList.toggle('live', live);
@@ -678,7 +726,7 @@ function openTrip() {
 }
 function go(sub) { const h = '#/' + TRIP_ID + '/' + sub; if (location.hash !== h) history.replaceState(null, '', h); showSub(sub) }
 function showSub(h) {
-  let t = 'plan'; const m = h.match(/^day-(\d{4}-\d{2}-\d{2})$/);
+  clearFind(); let t = 'plan'; const m = h.match(/^day-(\d{4}-\d{2}-\d{2})$/);
   if (m) { const i = D().findIndex(d => d.date === m[1]); if (i >= 0) cur = i } else if (['stay', 'food', 'photos', 'todo'].includes(h)) t = h;
   document.body.dataset.t = t; document.querySelectorAll('#tripview main section').forEach(s => s.classList.toggle('on', s.id === t));
   document.querySelectorAll('#tabs button').forEach(b => b.setAttribute('aria-current', b.dataset.t === t));
