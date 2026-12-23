@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'f16f067605705388'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '239167a935530c5e'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -467,6 +467,8 @@ function bookHTML(d) {
     h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)} · Ref. <b>${esc(f.ref)}</b>`, `<button class="b" data-copy="${k}">${ico.copy}Copy ref.</button>${show(k, 'Show')}`) }
   for (const f of (TRIP.trains || []).filter(on)) { names.push(f.no); const k = regShow(f.no, [f.zh, f.time].filter(Boolean).join('\n'), `${f.route} · ${f.day}`);
     h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)}${f.note ? '<br>' + et(f.note) : ''}`, show(k, 'Show staff')) }
+  for (const f of (TRIP.tickets || []).filter(x => x.date === d.date)) { names.push(f.n); const k = regShow(f.zh, [`${+f.date.slice(5, 7)}月${+f.date.slice(8)}日 ${f.time} 取票`, f.seats, '订单号', f.ref, '取票码', ...(f.codes || [])].filter(Boolean).join('\n'), `Collect tickets · ${f.n} · ${f.by} booking no. and voucher codes`), c = regShow(f.ref, '', f.n);
+    h += line('Ticket', esc(f.n), `${esc(f.day)} · ${et(f.time)}<br>${esc(f.what)}<br>Seats <b>${esc(f.seats)}</b><br>${esc(f.by)} ${cp(c, f.ref)}${(f.codes || []).map((x, i) => `<br>Voucher ${i + 1}: ${cp(regShow(x, '', f.n), x)}`).join('')}`, show(k, 'Show staff') + (f.tel ? callBtn(f.tel) : '')) }
   for (const o of (TRIP.hotels || []).filter(o => o.in && o.in <= d.date && d.date <= o.out).sort((a, b) => a.in.localeCompare(b.in))) {
     const what = d.date === o.out ? 'Check out' : d.date === o.in ? 'Check in' : 'Hotel'; names.push(o.n.split(',')[0]);
     const k = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n), c = regShow(o.conf, '', o.n);
