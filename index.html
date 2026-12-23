@@ -8,6 +8,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
+<script>try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t } catch (e) {} // before anything is drawn</script>
 </head><body data-screen="lock">
 
 <!-- Loading: shown until the app knows which screen to open, and while a trip is decrypted -->
@@ -44,7 +45,7 @@
 
 <!-- Trip list -->
 <div id="home" class="screen" hidden>
-  <header><button class="hdrbtn" id="menubtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>Lock</button><div class="wrap" style="padding-bottom:40px">
+  <header><button class="hdrbtn themebtn" type="button"></button><button class="hdrbtn" id="menubtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>Lock</button><div class="wrap" style="padding-bottom:40px">
     <p class="clock" id="homeclock"></p><p>Your trips</p><h1>Trips</h1>
   </div>
   <svg class="hills" viewBox="0 0 400 70" preserveAspectRatio="none" aria-hidden="true"><path d="M0 52 C40 30 70 34 100 44 C130 22 170 18 200 40 C230 28 260 30 290 44 C320 26 360 24 400 38 V70 H0Z" fill="rgba(0,0,0,.18)"/><path d="M0 60 C50 46 90 50 130 58 C170 44 220 42 260 56 C300 46 350 48 400 54 V70 H0Z" fill="var(--bg)"/></svg>
@@ -58,7 +59,7 @@
 
 <!-- One trip -->
 <div id="tripview" class="screen" hidden>
-<header><div class="wrap topbar"><button class="hdrbtn" id="backbtn" aria-label="All trips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>All trips</span></button><b id="tbtitle"></b><button class="hdrbtn" id="helpbtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>Help</button></div><div class="wrap hpad">
+<header><div class="wrap topbar"><button class="hdrbtn" id="backbtn" aria-label="All trips"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>All trips</span></button><b id="tbtitle"></b><button class="hdrbtn themebtn" type="button"></button><button class="hdrbtn" id="helpbtn" aria-haspopup="dialog"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>Help</button></div><div class="wrap hpad">
 <p class="clock" id="clock"></p>
 <p id="status">Your trip</p>
 <h1 id="ttitle"></h1>

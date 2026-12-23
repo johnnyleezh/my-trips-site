@@ -1,4 +1,4 @@
-:root{color-scheme:light dark;--bg:light-dark(#fbf8f4,#15100e);--card:light-dark(#fff,#211a17);--ink:light-dark(#1d1512,#f4ece6);--mute:light-dark(#6f625b,#b3a59c);--line:light-dark(#ebe2da,#352a25);--red:#c4261a;--redd:light-dark(#9e1d13,#e0483a);--meal:light-dark(#fff3cc,#3a2f12);--mealb:light-dark(#f0d47a,#6b5520);--zh:"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif}
+:root{color-scheme:light dark;--bg:light-dark(#fbf8f4,#15100e);--card:light-dark(#fff,#211a17);--ink:light-dark(#1d1512,#f4ece6);--mute:light-dark(#6f625b,#b3a59c);--line:light-dark(#ebe2da,#352a25);--red:#c4261a;--redd:light-dark(#9e1d13,#ff8373);--meal:light-dark(#fff3cc,#3a2f12);--mealb:light-dark(#f0d47a,#6b5520);--zh:"PingFang SC","Hiragino Sans GB","Noto Sans SC","Microsoft YaHei",sans-serif}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0}
@@ -86,7 +86,7 @@ h3{font-size:20px;margin:26px 0 10px}
 #tabs{position:fixed;left:0;right:0;bottom:0;z-index:5;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,minmax(0,1fr));padding-bottom:env(safe-area-inset-bottom,0px)}
 #tabs button{border:0;background:none;min-height:60px;font-size:12px;font-weight:600;color:var(--mute);display:grid;place-items:center;gap:2px;padding:6px 0}
 #tabs svg{width:22px;height:22px}
-#tabs button[aria-current=true]{color:var(--red)}
+#tabs button[aria-current=true]{color:var(--redd)}
 #show{position:fixed;inset:0;z-index:20;background:#fff;color:#111;display:none;flex-direction:column;justify-content:center;align-items:center;padding:24px;text-align:center}
 #show.on{display:flex}
 #show .big{font-family:var(--zh);font-size:clamp(34px,10vw,64px);font-weight:700;line-height:1.25;word-break:break-all}
@@ -238,3 +238,17 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 #show{z-index:45}#show .sub{white-space:pre-line}
 .todohead{display:flex;align-items:baseline;justify-content:space-between;gap:12px}#todoleft{color:var(--mute);font-weight:600;font-size:14px}
 #lock .upd{align-self:center;margin-top:28px}#pin .upd{margin-top:12px}
+.nw{white-space:nowrap}.t .ap{font-weight:700;color:inherit}
+.cp{display:inline;background:none;border:0;padding:3px 0;margin:0;text-align:left;color:inherit;font-weight:600;overflow-wrap:anywhere}.cp svg{width:14px;height:14px;margin-left:6px;vertical-align:-2px;color:var(--mute)}
+.cp.dp,.cp.zh,.cp.name{display:flex;align-items:center}.cp svg{flex:none}.cp.dp{font-weight:700}.cp.zh{font-weight:400}.cp.big{font-size:18px;font-weight:700}.cp.name{font-weight:700;padding-top:0}.cp.w{font-weight:400}
+.order{margin:4px 0}.order summary{cursor:pointer;padding:8px 0;font-size:14px;font-weight:600;color:var(--mute)}.order ol{margin-top:0}
+.book summary{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#tripview .themebtn{margin-left:auto;padding:0 11px}#tripview #helpbtn{margin-left:0}#tripview .topbar{gap:8px}
+#home .themebtn{right:calc(max(16px,env(safe-area-inset-right,0px)) + 104px);padding:0 11px}
+/* during the trip Plan starts with the slim bar and Now/Next, so the day's stops are near the top */
+.live #tbtitle{display:block;font-size:16px;line-height:1.2}#tbtitle span,#tbtitle small{display:block;overflow:hidden;text-overflow:ellipsis}#tbtitle small{font-size:13px;font-weight:500;opacity:.9}
+.live #tripview .hpad>:not(#nowcard){display:none}.live #backbtn span{display:none}.live #tripview #backbtn{padding:0 11px}
+.live #tripview header{padding-top:max(10px,env(safe-area-inset-top,0px))}.live #tripview .topbar{margin-bottom:10px}
+.live #nowcard{margin-top:0;padding:10px 14px}.live #nowcard b{font-size:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.live[data-t=plan] .hpad{padding-bottom:76px}
+#home #homeclock{padding-right:160px}#home .hdrbtn.themebtn{right:calc(max(16px,env(safe-area-inset-right,0px)) + 92px)}

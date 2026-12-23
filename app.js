@@ -1,9 +1,14 @@
 'use strict';
 (() => {
-const CODE = 'b691d0f01ddd9542'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '5c5abcec1429b110'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+// trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
+const h12 = (h, m) => [`${+h % 12 || 12}:${m}`, +h % 24 < 12 ? 'AM' : 'PM'];
+const T_ = '([01]?\\d|2[0-3]):([0-5]\\d)', TIMES = new RegExp(`(?<![\\d:])${T_}(?:(\\s?[–-]\\s?)${T_})?(?!\\d|:\\d|\\s?[AP]M)`, 'g');
+const t12 = s => String(s ?? '').replace(TIMES, (_, h, m, d, h2, m2) => { const a = h12(h, m); if (!d) return a.join('\u00a0'); const b = h12(h2, m2); return (a[1] === b[1] && +h <= +h2 ? a[0] : a.join('\u00a0')) + d + b.join('\u00a0') });
+const et = s => esc(t12(s)); // text for the screen, with its times in AM/PM
+const md = s => et(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
 const zhOf = s => { const m = String(s).match(/\(([^)]*[\u4e00-\u9fff][^)]*)\)/); return m ? m[1] : '' };
 const ico = {
   map: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-7-6.2-7-12a7 7 0 0 1 14 0c0 5.8-7 12-7 12Z"/><circle cx="12" cy="9" r="2.5"/></svg>',
@@ -112,6 +117,7 @@ function tick() {
     const off = tz => new Intl.DateTimeFormat('en-GB', { timeZone: tz, hour: 'numeric', minute: '2-digit', hourCycle: 'h12' }).format(new Date()).toUpperCase();
     const same = off(here) === off(TRIP.timezone);
     $('clock').textContent = clockText(TRIP.timezone, TRIP.clockLabel || 'local time') + (same ? '' : ` (your phone: ${off(here)})`);
+    drawBar();
   }
 }
 setInterval(tick, 1000);
@@ -417,8 +423,10 @@ async function route() {
 let cur = 0, SHOWS = [], timer = null;
 const D = () => TRIP.days;
 function regShow(big, sub, en) { SHOWS.push({ big, sub, en }); return SHOWS.length - 1 }
-const showBtns = i => `<button class="b" data-copy="${i}">${ico.copy}Copy</button><button class="b" data-show="${i}">${ico.show}Show staff</button>`;
-const mapBtn = u => `<a class="b map" href="${esc(u)}">${ico.map}Open in Amap</a>`;
+const showBtns = i => `<button class="b" data-show="${i}">${ico.show}Show staff</button>`;
+const mapBtn = u => `<a class="b map" href="${esc(u)}" aria-label="Open in Amap">${ico.map}Map</a>`;
+// text that copies itself when tapped
+const cp = (k, s, cls = '', what = '') => `<button class="cp ${cls}" data-copy="${k}"${what ? ` data-what="${what}"` : ''}>${esc(s)}${ico.copy}</button>`;
 const ph = a => a && a.length ? `<button class="b" data-ph="${a.join(',')}">${ico.cam}${a.length > 1 ? a.length + ' photos' : 'Photo'}</button>` : '';
 function todayIdx() {
   const n = nowIn(TRIP.timezone); const i = D().findIndex(d => d.date === n.date); if (i >= 0) return i;
@@ -432,40 +440,41 @@ function nowRow(di) {
 }
 function rowHTML(r, i, now) {
   const cls = [r.travel ? 'tr' : '', r.meal ? 'ml' : '', i === now ? 'now' : '', i < now ? 'past' : ''].join(' ');
-  const t = esc(r.time).replace(/–/, '<small>to ') + (r.time.includes('–') ? '</small>' : '');
+  const [, a, ap, z] = t12(r.time.replace('–', ' to ')).match(/^([\d:]+)\u00a0([AP]M)(.*)$/) || [0, r.time, '', ''], t = `${esc(a)}<small class="ap">${ap}</small>${z.trim() ? `<small>${esc(z.trim())}</small>` : ''}`;
   let h = `<li class="${cls}" id="r${i}"><div class="t">${t}</div><div class="c">`;
   if (i === now) h += '<span class="tag">Now</span>';
   h += r.main.map(x => `<p>${md(x)}</p>`).join('');
   if (r.eat) { const e = r.eat; h += `<div class="eat"><div class="eatl">Eat</div><p>${md(e.t)}</p>`;
-    if (e.dp) { const zh = e.dishes.map(zhOf).filter(Boolean); const k = regShow(e.dp, zh.join('\n'), e.t); h += `<div class="dp">${esc(e.dp)}</div><p class="note">Dianping name</p>`;
-      if (e.dishes.length) h += '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>';
-      h += e.notes.map(x => `<p class="note">${md(x)}</p>`).join(''); h += `<div class="btns">${e.amap ? mapBtn(e.amap) : ''}${showBtns(k)}</div>` }
+    if (e.dp) { const zh = e.dishes.map(zhOf).filter(Boolean); const k = regShow(e.dp, zh.join('\n'), e.t); h += cp(k, e.dp, 'dp') + '<p class="note">Dianping name</p>';
+      const tips = (e.dishes.length ? '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>' : '') + e.notes.map(x => `<p class="note">${md(x)}</p>`).join(''), id = D()[cur].date + '/' + i;
+      if (tips) h += `<details class="order" data-fold="${id}"${foldOpen[id] ?? i === now ? ' open' : ''}><summary>${e.dishes.length ? 'What to order' : ''}${e.dishes.length && e.notes.length ? ' and tips' : e.notes.length ? 'Tips' : ''}</summary>${tips}</details>`;
+      h += `<div class="btns">${e.amap ? mapBtn(e.amap) : ''}${showBtns(k)}</div>` }
     else { if (e.dishes.length) h += '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>'; h += e.notes.map(x => `<p class="note">${md(x)}</p>`).join('') }
     h += '</div>' }
-  if (r.amap || r.imgs) h += `<div class="btns">${r.amap ? `<a class="b map" href="${esc(r.amap)}">${ico.map}Open in Amap</a>` : ''}${ph(r.imgs)}</div>`;
+  if (r.amap || r.imgs) h += `<div class="btns">${r.amap ? mapBtn(r.amap) : ''}${ph(r.imgs)}</div>`;
   return h + '</div></li>';
 }
 // bookings needed on day d: flights and trains that day (and just after midnight, for the evening you leave and
 // for a day that runs past midnight), and the hotel. Uses "date" (flights, trains) and "in"/"out" (hotels).
-const bookOpen = {};
+const foldOpen = {}; // what was opened or closed by hand (bookings, "What to order"): kept when the day is redrawn
+const tkt = t => `${et(t)} <span class="nw">(ticket: ${esc(t)})</span>`;
 function bookHTML(d) {
   const next = new Date((dayNum(d.date) + 1) * 864e5).toISOString().slice(0, 10), late = d.pre || d.rows.some(r => r.nextDay);
-  const on = x => x.date && (x.date === d.date || (late && x.date === next)), names = []; let h = '', travel = false;
+  const on = x => x.date && (x.date === d.date || (late && x.date === next)), names = []; let h = '';
   const line = (no, text, small, btns) => `<div class="bk"><b>${esc(no)}</b><div>${text}<div class="note">${small}</div>${btns ? `<div class="btns">${btns}</div>` : ''}</div></div>`;
   const show = (k, t) => `<button class="b" data-show="${k}">${ico.show}${t}</button>`;
-  for (const f of (TRIP.flights || []).filter(on)) { travel = true; names.push(f.no); const k = regShow(f.ref, f.no, `Booking reference · ${f.route} · ${f.day} ${f.time}`);
-    h += line(f.no, esc(f.route), `${esc(f.day)} · ${esc(f.time)} · Ref. <b>${esc(f.ref)}</b>`, `<button class="b" data-copy="${k}">${ico.copy}Copy ref.</button>${show(k, 'Show')}`) }
-  for (const f of (TRIP.trains || []).filter(on)) { travel = true; names.push(f.no); const k = regShow(f.no, [f.zh, f.time].filter(Boolean).join('\n'), `${f.route} · ${f.day}`);
-    h += line(f.no, esc(f.route), `${esc(f.day)} · ${esc(f.time)}${f.note ? '<br>' + esc(f.note) : ''}`, show(k, 'Show staff')) }
+  for (const f of (TRIP.flights || []).filter(on)) { names.push(f.no); const k = regShow(f.ref, f.no, `Booking reference · ${f.route} · ${f.day} ${f.time}`);
+    h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)} · Ref. <b>${esc(f.ref)}</b>`, `<button class="b" data-copy="${k}">${ico.copy}Copy ref.</button>${show(k, 'Show')}`) }
+  for (const f of (TRIP.trains || []).filter(on)) { names.push(f.no); const k = regShow(f.no, [f.zh, f.time].filter(Boolean).join('\n'), `${f.route} · ${f.day}`);
+    h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)}${f.note ? '<br>' + et(f.note) : ''}`, show(k, 'Show staff')) }
   for (const o of (TRIP.hotels || []).filter(o => o.in && o.in <= d.date && d.date <= o.out).sort((a, b) => a.in.localeCompare(b.in))) {
-    const what = d.date === o.out ? 'Check out' : d.date === o.in ? 'Check in' : 'Hotel'; if (what !== 'Hotel') travel = true; names.push(o.n.split(',')[0]);
+    const what = d.date === o.out ? 'Check out' : d.date === o.in ? 'Check in' : 'Hotel'; names.push(o.n.split(',')[0]);
     const k = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n), c = regShow(o.conf, '', o.n);
-    h += line(what, esc(o.n), `Conf. <b>${esc(o.conf)}</b>${o.name ? ' · ' + esc(o.name) : ''}`, `${o.map ? mapBtn(o.map) : ''}${show(k, 'Show driver')}${o.conf ? `<button class="b" data-copy="${c}">${ico.copy}Copy conf.</button>` : ''}`) }
+    h += line(what, esc(o.n), `${o.conf ? 'Conf. ' + cp(c, o.conf) : ''}${o.name ? ' · ' + esc(o.name) : ''}`, `${o.map ? mapBtn(o.map) : ''}${show(k, 'Show driver')}${o.tel ? callBtn(o.tel) : ''}`) }
   if (!h) return '';
-  const open = bookOpen[d.date] ?? travel;
-  return `<details class="book" data-book="${esc(d.date)}"${open ? ' open' : ''}><summary><b>Bookings</b> <span>${esc(names.join(' · '))}</span></summary>${h}</details>`;
+  return `<details class="book" data-fold="${esc(d.date)}"${foldOpen[d.date] ? ' open' : ''}><summary><b>Bookings</b> <span>${esc(names.join(' · '))}</span></summary>${h}</details>`;
 }
-$('day').addEventListener('toggle', e => { if (e.target.dataset.book) bookOpen[e.target.dataset.book] = e.target.open }, true);
+$('day').addEventListener('click', e => { const s = e.target.closest('summary'), f = s && s.parentElement; if (f && f.dataset.fold) foldOpen[f.dataset.fold] = !f.open });
 // phone numbers: "+86 28 8888 9999" is dialled as is; in China it reads 028 8888 9999
 const telCN = t => t ? t.replace(/^\+86 (?=\d{2} )/, '0').replace(/^\+86 /, '') : '';
 const callBtn = (t, label) => `<a class="b" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${ico.tel}${esc(label || 'Call')}</a>`;
@@ -515,33 +524,43 @@ function renderDay() {
   $('pv').onclick = () => go('day-' + D()[cur - 1].date); $('nx').onclick = () => go('day-' + D()[cur + 1].date);
   drawJump();
 }
+// the top bar: the trip's name; during the trip the day and time, and the big header is not shown (body.live)
+function drawBar() {
+  const ti = todayIdx(), live = ti >= 0 && !D()[ti].pre, b = $('tbtitle'); document.body.classList.toggle('live', live);
+  if (!live) { b.textContent = TRIP.title; return }
+  const f = tz => new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', minute: '2-digit' }).format(new Date()), t = f(TRIP.timezone);
+  const x = `${dayName(ti)} of ${D().filter(d => !d.pre).length}|${t} · ${t === f() ? fmtDay(D()[ti].date) : TRIP.clockLabel || 'local time'}`;
+  if (b.dataset.x !== x || !b.firstElementChild) { b.dataset.x = x; b.innerHTML = x.split('|').map((y, i) => i ? `<small>${esc(y)}</small>` : `<span>${esc(y)}</span>`).join('') }
+}
 function renderHeader() {
   const n = nowIn(TRIP.timezone), ti = todayIdx(); const dd = dayNum(TRIP.start) - dayNum(n.date);
   const note = TRIP.countdownNote || '', st = ti >= 0 ? [dayName(ti) + (D()[ti].pre ? '' : ' of ' + D().filter(d => !d.pre).length), D()[ti].pre && note || fmtDay(D()[ti].date)]
     : dd > 0 ? [`${dd} day${dd > 1 ? 's' : ''} to go`, note] : ['Trip complete'];
-  $('status').innerHTML = st.filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(' · ');
+  $('status').innerHTML = st.filter(Boolean).map(x => `<span>${et(x)}</span>`).join(' · ');
+  drawBar();
   const nc = $('nowcard'); if (ti < 0) { nc.innerHTML = ''; return }
   const d = D()[ti], k = nowRow(ti); const nxt = d.rows[k + 1], cr = d.rows[k]; let h = '';
-  const lbl = r => esc((r.main[0] || (r.eat && r.eat.t) || '').replace(/\*\*/g, '')).slice(0, 140);
-  if (cr) h += `<small>Now · ${esc(cr.time)}</small><b>${lbl(cr)}</b>`;
-  if (nxt) h += `<small style="margin-top:8px">Next · ${esc(nxt.time)}</small><b>${lbl(nxt)}</b>`;
-  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(am)}">${ico.map}Open in Amap</a></div>`;
+  const lbl = r => et((r.main[0] || (r.eat && r.eat.t) || '').replace(/\*\*/g, '')).slice(0, 140);
+  if (cr) h += `<small>Now · ${et(cr.time)}</small><b>${lbl(cr)}</b>`;
+  if (nxt) h += `<small style="margin-top:8px">Next · ${et(nxt.time)}</small><b>${lbl(nxt)}</b>`;
+  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(am)}" aria-label="Open in Amap">${ico.map}Map</a></div>`;
   nc.innerHTML = h;
 }
 function renderStay() {
   let h = '';
-  if (TRIP.hotels?.length) h += `<h3>Hotels</h3>` + TRIP.hotels.map(o => { const k = regShow(o.zh, o.az, o.n);
-    return `<div class="card"><h4>${esc(o.n)}</h4><div class="zh" style="font-size:18px;font-weight:700">${esc(o.zh)}</div><p class="zh" style="margin:2px 0">${esc(o.az)}</p><p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${esc(o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}${o.tel ? `<dt>Phone</dt><dd>${esc(o.tel)}</dd>` : ''}</dl><div class="btns">${o.map ? `<a class="b map" href="${esc(o.map)}">${ico.map}Open in Amap</a>` : ''}${showBtns(k)}<button class="b" data-copy="${k}" data-what="az">${ico.copy}Copy address</button>${o.tel ? callBtn(o.tel) : ''}</div></div>` }).join('');
-  if (TRIP.flights?.length) h += `<h3>${esc(TRIP.flightsTitle || 'Flights')}</h3><div class="card">` + TRIP.flights.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span></span><span class="w">${esc(f.ref)}</span></div>`).join('') + `</div>`;
-  if (TRIP.trains?.length) h += `<h3>Trains</h3><div class="card">` + TRIP.trains.map(f => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${esc(f.time)}</span>${f.note ? `<br><span class="w">${esc(f.note)}</span>` : ''}</span><span></span></div>`).join('') + `</div>` + (TRIP.trainsNote ? `<p class="note">${esc(TRIP.trainsNote)}</p>` : '');
+  if (TRIP.hotels?.length) h += `<h3>Hotels</h3>` + TRIP.hotels.map(o => { const k = regShow(o.zh, o.az, o.n), c = regShow(o.conf, '', o.n), d = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n);
+    return `<div class="card"><h4>${esc(o.n)}</h4>${cp(k, o.zh, 'zh big')}${cp(k, o.az, 'zh', 'az')}<p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${cp(c, o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}${o.tel ? `<dt>Phone</dt><dd>${esc(o.tel)}</dd>` : ''}</dl><div class="btns">${o.map ? mapBtn(o.map) : ''}<button class="b" data-show="${d}">${ico.show}Show driver</button>${o.tel ? callBtn(o.tel) : ''}</div></div>` }).join('');
+  const row = (f, end) => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${tkt(f.time)}</span>${f.note ? `<br><span class="w">${et(f.note)}</span>` : ''}</span>${end}</div>`;
+  if (TRIP.flights?.length) h += `<h3>${esc(TRIP.flightsTitle || 'Flights')}</h3><div class="card">` + TRIP.flights.map(f => row(f, cp(regShow(f.ref, f.no, f.route), f.ref, 'w'))).join('') + `</div>`;
+  if (TRIP.trains?.length) h += `<h3>Trains</h3><div class="card">` + TRIP.trains.map(f => row(f, '<span></span>')).join('') + `</div>` + (TRIP.trainsNote ? `<p class="note">${et(TRIP.trainsNote)}</p>` : '');
   $('stay').innerHTML = h || '<p class="note">Nothing here yet.</p>';
 }
 function renderFood() {
   let h = (TRIP.mustTry || []).map(m => `<h3>${esc(m.title)}</h3><div class="card">${m.zh ? `<div class="dp">${esc(m.zh)}</div>` : ''}<p class="note">${esc(m.note)}</p><div class="btns">${ph(m.imgs)}</div></div>`).join('');
   if (TRIP.spice) h += `<h3>Spice level</h3><p class="note" style="margin-top:-4px">${esc(TRIP.spice.note)}</p><div class="spice">` + TRIP.spice.levels.map(x => `<button data-show="${regShow(x[0], '', x[1] + ' spice')}"><b>${esc(x[0])}</b>${esc(x[1])}</button>`).join('') + '</div>';
   if (TRIP.phrases?.Eating) h += '<h3>Phrases to show staff</h3>' + phraseBtns(TRIP.phrases.Eating);
-  h += Object.entries(TRIP.food || {}).map(([city, rows]) => `<h3>${esc(city)}</h3><div class="food">` + rows.map(r => { const zh = zhOf(r.name); return `<div class="fi"><b>${esc(r.name)}</b><span class="note">${esc(r.where)}${r.price && r.price !== '—' ? ' · ~¥' + esc(r.price) : ''}</span><div>${esc(r.order)}</div>${zh || r.amap ? `<div class="btns">${r.amap ? mapBtn(r.amap) : ''}${zh ? showBtns(regShow(zh, '', r.name.replace(/\s*\([^)]*\)/, ''))) : ''}</div>` : ''}</div>` }).join('') + '</div>').join('');
-  if (TRIP.foodNote) h += `<p class="note" style="margin-top:14px">${esc(TRIP.foodNote)}</p>`;
+  h += Object.entries(TRIP.food || {}).map(([city, rows]) => `<h3>${esc(city)}</h3><div class="food">` + rows.map(r => { const zh = zhOf(r.name); return `<div class="fi">${zh ? cp(regShow(zh, '', ''), r.name, 'name') : `<b>${esc(r.name)}</b>`}<span class="note">${esc(r.where)}${r.price && r.price !== '—' ? ' · ~¥' + esc(r.price) : ''}</span><div>${esc(r.order)}</div>${zh || r.amap ? `<div class="btns">${r.amap ? mapBtn(r.amap) : ''}${zh ? showBtns(regShow(zh, '', r.name.replace(/\s*\([^)]*\)/, ''))) : ''}</div>` : ''}</div>` }).join('') + '</div>').join('');
+  if (TRIP.foodNote) h += `<p class="note" style="margin-top:14px">${et(TRIP.foodNote)}</p>`;
   $('food').innerHTML = h || '<p class="note">Nothing here yet.</p>';
 }
 /* ---------- to-do ticks, shared by everyone (setup: docs/tick-sync.md) ----------
@@ -600,7 +619,7 @@ function tickNote() {
     : s && s.err ? (wait ? saved : '') + (s.err.name === 'TypeError' || s.err.name === 'AbortError' ? 'Can’t reach GitHub now; ticks sync when it can (VPN or roaming data in China).'
       : [401, 403, 404].includes(s.err.status) ? `Sync isn’t working: SYNC_TOKEN has expired or can’t write to ${INDEX.sync.repo}.` : 'Couldn’t sync: ' + s.err.message)
     : wait ? saved + 'Syncing…'
-    : s ? 'Shared with everyone. Synced at ' + new Date(s.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) + '.' : 'Shared with everyone. Checking for changes…';
+    : s ? 'Shared with everyone. Synced at ' + new Date(s.at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) + '.' : 'Shared with everyone. Checking for changes…';
 }
 function drawTicks() { const d = getTicks(TRIP_ID); $('todo').querySelectorAll('[data-i]').forEach(x => { x.checked = !!(d[x.dataset.i] || {}).v }); drawDue(); drawDone(); tickNote() }
 // ticked items are tucked away (a moment after ticking, so a slip can be undone); the button shows them
@@ -625,7 +644,7 @@ function drawDue() {
 }
 function renderTodo() {
   let g = null, h = '<div class="todohead"><h3>To-do</h3><span id="todoleft" role="status"></span></div><div class="todo">'; moveOldTicks();
-  (TRIP.todo || []).forEach(t => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${esc(todoId(t))}"><span>${t.due ? `<em class="due" data-due="${esc(todoId(t))}"></em>` : ''}${esc(t.t)}</span></label>` });
+  (TRIP.todo || []).forEach(t => { if (t.g !== g) { g = t.g; h += `<h4>${esc(g)}</h4>` } h += `<label><input type="checkbox" data-i="${esc(todoId(t))}"><span>${t.due ? `<em class="due" data-due="${esc(todoId(t))}"></em>` : ''}${et(t.t)}</span></label>` });
   $('todo').innerHTML = h + '</div><div class="btns"><button class="b" id="tododone" hidden></button></div><p class="note" id="ticknote"></p>'; $('tododone').onclick = () => { showDone = !showDone; drawDone() }; drawTicks();
 }
 let tickTimer = null;
@@ -650,7 +669,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && KE
 
 function openTrip() {
   SHOWS = []; document.documentElement.style.setProperty('--accent', TRIP.accent || '#c4261a');
-  document.title = TRIP.title; $('ttitle').textContent = $('tbtitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
+  document.title = TRIP.title; $('ttitle').textContent = TRIP.title; $('tsub').textContent = TRIP.subtitle || '';
   $('tfoot').textContent = [TRIP.source, TRIP.timezoneNote].filter(Boolean).join(' ');
   const ti = todayIdx(); cur = ti >= 0 ? ti : 0; route.did = 0;
   renderHeader(); renderStay(); renderFood(); renderTodo();
@@ -670,6 +689,19 @@ function showSub(h) {
 }
 
 /* ---------- shared UI ---------- */
+// light/dark button. It starts with the phone's own setting; choosing the same as the phone goes back to following it.
+{
+  const sys = matchMedia('(prefers-color-scheme: dark)'), root = document.documentElement, dark = () => root.dataset.theme ? root.dataset.theme === 'dark' : sys.matches;
+  const sun = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M18.7 5.3l-1.8 1.8M7.1 16.9l-1.8 1.8"/>', moon = '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5Z"/>';
+  const draw = () => document.querySelectorAll('.themebtn').forEach(b => { b.setAttribute('aria-label', dark() ? 'Use light mode' : 'Use dark mode'); b.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${dark() ? sun : moon}</svg>` });
+  document.querySelectorAll('.themebtn').forEach(b => { b.onclick = () => {
+    const to = dark() ? 'light' : 'dark', same = (to === 'dark') === sys.matches;
+    if (same) delete root.dataset.theme; else root.dataset.theme = to;
+    try { same ? localStorage.removeItem('theme') : localStorage.setItem('theme', to) } catch (e) {} // kept as plain text for index.html
+    draw();
+  } });
+  sys.addEventListener('change', draw); draw();
+}
 function toast(m, ms = 2600) { const t = $('toast'); t.textContent = m; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), ms) }
 document.addEventListener('click', async e => {
   const P = e.target.closest('[data-ph]');
@@ -888,7 +920,7 @@ const thumbIO = new IntersectionObserver(es => es.forEach(e => { if (e.isInterse
 
 // viewer: swipe through this trip's photos; the full photo loads when shown
 function openViewer(i) {
-  $('lbs').innerHTML = GAL.map((x, k) => `<figure data-vi="${k}"><img alt="${esc(origName(x.p))}" ${TURL.get(x.sha) ? `src="${TURL.get(x.sha)}"` : ''}><figcaption>${k + 1} / ${GAL.length} · ${esc(dayLabel(x.p.split('/')[2]))} · ${x.p.split('/')[3].replace(/^(\d\d)(\d\d).*/, '$1:$2')}<button class="b dl" data-dl="${k}">Download</button><button class="b dl del" data-del="${k}">Delete</button></figcaption></figure>`).join('');
+  $('lbs').innerHTML = GAL.map((x, k) => `<figure data-vi="${k}"><img alt="${esc(origName(x.p))}" ${TURL.get(x.sha) ? `src="${TURL.get(x.sha)}"` : ''}><figcaption>${k + 1} / ${GAL.length} · ${esc(dayLabel(x.p.split('/')[2]))} · ${et(x.p.split('/')[3].replace(/^(\d\d)(\d\d).*/, '$1:$2'))}<button class="b dl" data-dl="${k}">Download</button><button class="b dl del" data-del="${k}">Delete</button></figcaption></figure>`).join('');
   $('lb').classList.add('on'); $('lbs').scrollLeft = i * $('lbs').clientWidth; $('lbx').focus();
   $('lbs').querySelectorAll('figure').forEach(f => fullIO.observe(f));
 }
