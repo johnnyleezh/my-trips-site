@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '25ed68b1fe84d765'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'c283ad6ba200f6a5'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -424,7 +424,21 @@ let cur = 0, SHOWS = [], timer = null;
 const D = () => TRIP.days;
 function regShow(big, sub, en) { SHOWS.push({ big, sub, en }); return SHOWS.length - 1 }
 const showBtns = i => `<button class="b" data-show="${i}">${ico.show}Show staff</button>`;
-const mapBtn = u => `<a class="b map" href="${esc(u)}" aria-label="Open in Amap">${ico.map}Map</a>`;
+// trip.json keeps plain Amap web links (uri.amap.com/search?keyword=&city=); on a phone they open the Amap app with the
+// place already searched. Android goes straight to the app, or to the web link if it isn't installed. iPhone goes through
+// Amap's web page, which opens the app itself (callnative): a direct iosamap:// link fails when Amap isn't installed.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+function amapUrl(web) {
+  let u; try { u = new URL(web) } catch { return web }
+  const q = u.searchParams.get('keyword'), city = u.searchParams.get('city') || '';
+  if (u.hostname !== 'uri.amap.com' || u.pathname !== '/search' || !q) return web;
+  if (IOS) { u.searchParams.set('src', 'trips'); u.searchParams.set('callnative', '1'); return u.href }
+  if (!/Android/.test(navigator.userAgent)) return web;
+  // the app's link has no city field, so the city goes in the search text
+  return `intent://poi?sourceApplication=trips&keywords=${encodeURIComponent(q.startsWith(city) ? q : city + ' ' + q)}&dev=0`
+    + `#Intent;scheme=androidamap;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${encodeURIComponent(web)};end`;
+}
+const mapBtn = u => `<a class="b map" href="${esc(amapUrl(u))}" aria-label="Open in Amap">${ico.map}Map</a>`;
 // text that copies itself when tapped
 const cp = (k, s, cls = '', what = '') => `<button class="cp ${cls}" data-copy="${k}"${what ? ` data-what="${what}"` : ''}>${esc(s)}${ico.copy}</button>`;
 const ph = a => a && a.length ? `<button class="b" data-ph="${a.join(',')}">${ico.cam}${a.length > 1 ? a.length + ' photos' : 'Photo'}</button>` : '';
@@ -593,7 +607,7 @@ function renderHeader() {
   const lbl = r => et((r.main[0] || (r.eat && r.eat.t) || '').replace(/\*\*/g, '')).slice(0, 140);
   if (cr) h += `<small>Now · ${et(cr.time)}</small><b>${lbl(cr)}</b>`;
   if (nxt) h += `<small style="margin-top:8px">Next · ${et(nxt.time)}</small><b>${lbl(nxt)}</b>`;
-  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(am)}" aria-label="Open in Amap">${ico.map}Map</a></div>`;
+  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(amapUrl(am))}" aria-label="Open in Amap">${ico.map}Map</a></div>`;
   nc.innerHTML = h;
 }
 function renderStay() {
@@ -1028,8 +1042,8 @@ async function upRender(busy) {
 }
 function openPhotos() { SEL = null; $('pform').hidden = true; $('pformerr').textContent = ''; GTRIP = null; upRender(); loadGallery(); pump() }
 {
-  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-  $('phint').textContent = ios ? 'Tap Add photos, then Photo Library to pick from your gallery.'
+  const ua = navigator.userAgent;
+  $('phint').textContent = IOS ? 'Tap Add photos, then Photo Library to pick from your gallery.'
     // Samsung Internet's own menu never lists Gallery, whatever the accept/multiple (tested on a phone, Dec 2026)
     : /SamsungBrowser/.test(ua) ? 'To pick from Gallery: open the Gallery app, select photos, tap Share, then Trips. Samsung Internet doesn’t list Gallery under Add photos.'
     : /Android/.test(ua) ? 'From your gallery: select photos there, tap Share, then Trips (needs the app on your home screen).' : '';
