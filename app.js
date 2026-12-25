@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'f623c835c4de19ab'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '676f8c23bd126527'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -795,6 +795,9 @@ document.addEventListener('click', async e => {
   const vp = document.querySelector('meta[name=viewport]'), locked = vp.content, free = locked.replace(',maximum-scale=1,user-scalable=no', '');
   new MutationObserver(() => { const c = $('lb').classList.contains('on') ? free : locked; if (vp.content !== c) vp.content = c }).observe($('lb'), { attributes: true, attributeFilter: ['class'] });
   const vv = window.visualViewport;
+  // Phones can ignore those limits (Android's "force zoom" accessibility setting, iPhones), so also refuse the two-finger gesture itself.
+  const noPinch = e => { if ((e.type === 'gesturestart' || e.touches.length > 1) && e.cancelable && !$('lb').classList.contains('on') && !(vv && vv.scale > 1.01)) e.preventDefault() };
+  for (const t of ['touchstart', 'touchmove', 'gesturestart']) document.addEventListener(t, noPinch, { passive: false });
   if (vv) vv.addEventListener('resize', () => document.documentElement.classList.toggle('zoomed', vv.scale > 1.01));
 }
 $('shx').onclick = () => $('show').classList.remove('on');
