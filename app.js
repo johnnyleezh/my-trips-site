@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'ed21382ca27865b1'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'f623c835c4de19ab'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -299,7 +299,7 @@ $('refresh').onclick = $('lockupd').onclick = $('pinupd').onclick = async e => {
 $('backbtn').onclick = () => { location.hash = '#/' };
 
 // (TRIP too: otherwise route() thinks the trip is still on screen, and the PIN screen stays after unlocking)
-const lockMem = () => { KEY = PINK = UP = TRIP = null; clearFind(); TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = '' };
+const lockMem = () => { KEY = PINK = UP = TRIP = null; clearFind(); TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = ''; $('news').hidden = true; $('newsbody').innerHTML = '' };
 let started = false;
 /* ---------- PIN lock for everyone ----------
    The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
@@ -395,6 +395,7 @@ async function cacheAll() {
 }
 
 function renderHome() {
+  $('newsbtn').hidden = !(INDEX.notes || []).length;
   const trips = [...INDEX.trips].sort((a, b) => a.start.localeCompare(b.start));
   const up = trips.filter(t => t.end >= nowIn(t.timezone).date), past = trips.filter(t => t.end < nowIn(t.timezone).date).reverse();
   const card = t => { const today = nowIn(t.timezone).date, d = dayNum(t.start) - dayNum(today); const when = t.leave === today ? 'Departure day' : d > 0 ? `In ${d} day${d > 1 ? 's' : ''}` : t.end >= today ? 'Happening now' : '';
@@ -402,9 +403,20 @@ function renderHome() {
   $('triplist').innerHTML = (up.length ? up.map(card).join('') : '<p class="note">No upcoming trips.</p>') + (past.length ? '<h3>Past trips</h3>' + past.map(card).join('') : '');
 }
 
+/* What's new: patch-notes.json, sealed into each passphrase's slot by the build */
+function newsSheet(on) {
+  if (on) {
+    $('newsbody').innerHTML = (INDEX.notes || []).map(n => `<h3>${esc(new Date(n.date + 'T00:00:00Z').toLocaleDateString('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'long', year: 'numeric' }))}</h3><ul>${n.items.map(t => `<li>${esc(t)}</li>`).join('')}</ul>`).join('');
+    $('news').hidden = false; $('news').querySelector('.panel').scrollTop = 0; $('newsx').focus();
+  } else { $('news').hidden = true; if (!$('home').hidden) $('newsbtn').focus({ preventScroll: true }) }
+}
+$('newsbtn').onclick = () => newsSheet(true);
+$('news').addEventListener('click', e => { if (e.target.closest('[data-newsclose]')) newsSheet(false) });
+
 async function route() {
   if (!INDEX) return;
   const h = location.hash.replace(/^#\/?/, '');
+  $('news').hidden = true;
   if (!h) { TRIP = null; document.documentElement.style.removeProperty('--accent'); screen('home'); renderHome(); return }
   const [id, sub = ''] = h.split('/');
   if (id !== TRIP_ID || !TRIP) {
@@ -787,7 +799,7 @@ document.addEventListener('click', async e => {
 }
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('help').hidden) helpSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
+  if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('help').hidden) helpSheet(false); else if (!$('news').hidden) newsSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
   if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on') && $('help').hidden) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);

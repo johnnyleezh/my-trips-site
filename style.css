@@ -230,7 +230,7 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 .book{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:0 14px;margin-bottom:14px}
 .book summary{cursor:pointer;padding:12px 0;font-size:14px}.book summary span{color:var(--mute)}
 .bk{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;padding:10px 0;border-top:1px solid var(--line);font-size:15px}.bk>b{font-size:14px}.bk .note{margin-top:2px}.bk .b{padding:0 11px;font-size:13px}
-#help .panel{max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;padding-top:0}
+#help .panel,#news .panel{max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;padding-top:0}
 .helphead{position:sticky;top:0;background:var(--card);display:flex;justify-content:space-between;align-items:center;padding:14px 0 10px;z-index:1}.helphead h2{margin:0;font-size:22px}
 .sos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .sos a{display:grid;justify-items:center;background:#c4261a;color:#fff;text-decoration:none;border-radius:14px;padding:12px 4px;font-size:14px;font-weight:600}.sos strong{font-size:28px;line-height:1.2}
@@ -266,3 +266,4 @@ html:has(#lb.on,#show.on,.sheet:not([hidden])){overflow:hidden}
 #lb,#show,.sheet .scrim{overscroll-behavior:contain;touch-action:pinch-zoom}#lbs{overscroll-behavior:contain;touch-action:pan-x pinch-zoom}
 /* no page zoom (iPhone ignores the viewport tag's limit), except in full-screen photos and QR codes, or to get back from a zoomed page */
 html:not(.zoomed):not(:has(#lb.on)){touch-action:pan-x pan-y}
+#newsbody h3{font-size:16px;margin:18px 0 6px}#newsbody ul{margin:0;padding-left:20px}#newsbody li{margin:0 0 6px;font-size:15px;line-height:1.4}
