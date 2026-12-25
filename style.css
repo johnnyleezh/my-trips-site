@@ -264,3 +264,5 @@ body:not([data-t=plan]) #tripview main{padding-top:4px}
 /* the page behind stays still while photos, the staff page or a sheet are open; #lbs still swipes sideways and zooms */
 html:has(#lb.on,#show.on,.sheet:not([hidden])){overflow:hidden}
 #lb,#show,.sheet .scrim{overscroll-behavior:contain;touch-action:pinch-zoom}#lbs{overscroll-behavior:contain;touch-action:pan-x pinch-zoom}
+/* no page zoom (iPhone ignores the viewport tag's limit), except in full-screen photos and QR codes, or to get back from a zoomed page */
+html:not(.zoomed):not(:has(#lb.on)){touch-action:pan-x pan-y}

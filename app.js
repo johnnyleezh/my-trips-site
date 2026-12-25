@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = 'c283ad6ba200f6a5'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'ed21382ca27865b1'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -777,6 +777,14 @@ document.addEventListener('click', async e => {
   if (d) go('day-' + D()[+d.dataset.d].date);
   if (tb) go(tb.dataset.t === 'plan' ? 'day-' + D()[cur].date : tb.dataset.t);
 });
+// The page can't be zoomed; full-screen photos and QR codes can. Closing them puts the limit back, which also resets the zoom.
+// Where a phone stays zoomed anyway, .zoomed keeps pinching allowed so nobody is stuck zoomed in.
+{
+  const vp = document.querySelector('meta[name=viewport]'), locked = vp.content, free = locked.replace(',maximum-scale=1,user-scalable=no', '');
+  new MutationObserver(() => { const c = $('lb').classList.contains('on') ? free : locked; if (vp.content !== c) vp.content = c }).observe($('lb'), { attributes: true, attributeFilter: ['class'] });
+  const vv = window.visualViewport;
+  if (vv) vv.addEventListener('resize', () => document.documentElement.classList.toggle('zoomed', vv.scale > 1.01));
+}
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('help').hidden) helpSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
