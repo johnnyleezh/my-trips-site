@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '676f8c23bd126527'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '10783e24f05a5118'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -15,6 +15,7 @@ const ico = {
   copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
   show: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M7 10h10M7 14h6"/></svg>',
   tel: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2Z"/></svg>',
+  mail: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 7 9-7"/></svg>',
   cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M9 6l1.5-2h3L15 6"/></svg>',
 };
 
@@ -492,7 +493,7 @@ function bookHTML(d) {
   for (const f of (TRIP.flights || []).filter(on)) { names.push(f.no); const k = regShow(f.ref, f.no, `Booking reference · ${f.route} · ${f.day} ${f.time}`);
     h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)} · Ref. <b>${esc(f.ref)}</b>`, `<button class="b" data-copy="${k}">${ico.copy}Copy ref.</button>${show(k, 'Show')}`) }
   for (const f of (TRIP.trains || []).filter(on)) { names.push(f.no); const k = regShow(f.no, [f.zh, f.time].filter(Boolean).join('\n'), `${f.route} · ${f.day}`);
-    h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)}${f.note ? '<br>' + et(f.note) : ''}`, show(k, 'Show staff')) }
+    h += line(f.no, esc(f.route), `${esc(f.day)} · ${tkt(f.time)}${f.note ? '<br>' + et(f.note) : ''}`, show(k, 'Show staff') + mailBtn(f.mail)) }
   for (const f of (TRIP.tickets || []).filter(x => x.date === d.date)) { names.push(f.n); const k = regShow(f.zh, [`${+f.date.slice(5, 7)}月${+f.date.slice(8)}日 ${f.time} 取票`, f.seats, '订单号', f.ref, '取票码', ...(f.codes || [])].filter(Boolean).join('\n'), `Collect tickets · ${f.n} · ${f.by} booking no. and voucher codes`), c = regShow(f.ref, '', f.n);
     h += line('Ticket', esc(f.n), `${esc(f.day)} · ${et(f.time)}<br>${esc(f.what)}<br>Seats <b>${esc(f.seats)}</b><br>${esc(f.by)} ${cp(c, f.ref)}${(f.codes || []).map((x, i) => `<br>Voucher ${i + 1}: ${cp(regShow(x, '', f.n), x)}`).join('')}`, (f.qr?.length ? `<button class="b map" data-ph="${f.qr.join(',')}" data-qr="${esc(f.seats)}">${ico.show}QR code${f.qr.length > 1 ? 's' : ''}</button>` : '') + show(k, 'Show staff') + (f.tel ? callBtn(f.tel) : '')) }
   for (const o of (TRIP.hotels || []).filter(o => o.in && o.in <= d.date && d.date <= o.out).sort((a, b) => a.in.localeCompare(b.in))) {
@@ -505,6 +506,7 @@ function bookHTML(d) {
 $('day').addEventListener('click', e => { const s = e.target.closest('summary'), f = s && s.parentElement; if (f && f.dataset.fold) foldOpen[f.dataset.fold] = !f.open });
 // phone numbers: "+86 28 8888 9999" is dialled as is; in China it reads 028 8888 9999
 const telCN = t => t ? t.replace(/^\+86 (?=\d{2} )/, '0').replace(/^\+86 /, '') : '';
+const mailBtn = m => m && /^https:/.test(m.u) ? `<a class="b" href="${esc(m.u)}" target="_blank" rel="noopener">${ico.mail}${esc(m.t || 'Email')}</a>` : ''; // the booking's confirmation email; opens only for whoever is signed in to that mailbox
 const callBtn = (t, label) => `<a class="b" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${ico.tel}${esc(label || 'Call')}</a>`;
 
 /* ---------- "Jump to now": shown when the current stop is out of sight ---------- */
@@ -626,7 +628,7 @@ function renderStay() {
   let h = '';
   if (TRIP.hotels?.length) h += `<h3>Hotels</h3>` + TRIP.hotels.map(o => { const k = regShow(o.zh, o.az, o.n), c = regShow(o.conf, '', o.n), d = regShow(o.zh, [o.az, telCN(o.tel)].filter(Boolean).join('\n'), o.n);
     return `<div class="card"><h4>${esc(o.n)}</h4>${cp(k, o.zh, 'zh big')}${cp(k, o.az, 'zh', 'az')}<p class="note" style="margin:0">${esc(o.a)}</p><dl class="kv"><dt>Dates</dt><dd>${esc(o.dates)}</dd>${o.conf ? `<dt>Conf.</dt><dd>${cp(c, o.conf)}</dd>` : ''}${o.name ? `<dt>Name</dt><dd>${esc(o.name)}</dd>` : ''}${o.price ? `<dt>Price</dt><dd>${esc(o.price)}</dd>` : ''}${o.tel ? `<dt>Phone</dt><dd>${esc(o.tel)}</dd>` : ''}</dl><div class="btns">${o.map ? mapBtn(o.map) : ''}<button class="b" data-show="${d}">${ico.show}Show driver</button>${o.tel ? callBtn(o.tel) : ''}</div></div>` }).join('');
-  const row = (f, end) => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${tkt(f.time)}</span>${f.note ? `<br><span class="w">${et(f.note)}</span>` : ''}</span>${end}</div>`;
+  const row = (f, end) => `<div class="flt"><span class="n">${esc(f.no)}</span><span>${esc(f.route)}<br><span class="w">${esc(f.day)} · ${tkt(f.time)}</span>${f.note ? `<br><span class="w">${et(f.note)}</span>` : ''}${f.mail ? `<div class="btns">${mailBtn(f.mail)}</div>` : ''}</span>${end}</div>`;
   if (TRIP.flights?.length) h += `<h3>${esc(TRIP.flightsTitle || 'Flights')}</h3><div class="card">` + TRIP.flights.map(f => row(f, cp(regShow(f.ref, f.no, f.route), f.ref, 'w'))).join('') + `</div>`;
   if (TRIP.trains?.length) h += `<h3>Trains</h3><div class="card">` + TRIP.trains.map(f => row(f, '<span></span>')).join('') + `</div>` + (TRIP.trainsNote ? `<p class="note">${et(TRIP.trainsNote)}</p>` : '');
   $('stay').innerHTML = h || '<p class="note">Nothing here yet.</p>';
