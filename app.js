@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '39d3719f7b21da02'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '70eded31632bfaf6'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -507,13 +507,12 @@ $('day').addEventListener('click', e => { const s = e.target.closest('summary'),
 // phone numbers: "+86 28 8888 9999" is dialled as is; in China it reads 028 8888 9999
 const telCN = t => t ? t.replace(/^\+86 (?=\d{2} )/, '0').replace(/^\+86 /, '') : '';
 // The booking's confirmation email (one, or a list): opens only for whoever is signed in to that mailbox.
-// Phones get a link to the Gmail app. Google documents none for a single email: the iPhone one is unofficial (it names the
-// conversation), and Android falls back to the web if Gmail won't take it. So a tap also copies "q", a search that finds the email.
+// iPhones get a link to the Gmail app: unofficial, it names the conversation. Android's Gmail app takes no web links (an intent://
+// to it did nothing on a real phone, not even its fallback), so Android opens the web. A tap also copies "q", a search that finds the email.
 function mailUrl(web) {
   const id = (web.match(/thread-f:(\d+)/) || [])[1]; if (!id) return web;
   if (IOS) return `googlegmail:///cv=${BigInt(id).toString(16)}/accountId=1&create-new-tab`;
-  if (!/Android/.test(navigator.userAgent)) return web;
-  return `intent://${web.replace(/^https:\/\//, '').replace(/#.*/, '')}#Intent;scheme=https;package=com.google.android.gm;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${encodeURIComponent(web)};end`;
+  return web;
 }
 const mailBtn = m => [].concat(m || []).filter(x => /^https:/.test(x.u)).map(x => { const u = mailUrl(x.u);
   return `<a class="b" href="${esc(u)}"${u === x.u ? ' target="_blank" rel="noopener"' : ''}${x.q ? ` data-mail="${esc(x.q)}"` : ''}>${ico.mail}${esc(x.t || 'Email')}</a>` }).join('');
@@ -795,7 +794,7 @@ document.addEventListener('click', async e => {
   const P = e.target.closest('[data-ph]');
   if (P) { const a = P.dataset.ph.split(','), qr = P.dataset.qr, cap = i => qr ? (qr.split(' · ')[i] || 'Ticket') + ' · ' : ''; $('lbs').innerHTML = a.map((k, i) => `<figure><img src="${TRIP.imgs[k]}"${qr ? ' class="qr"' : ''} alt="${qr ? 'QR code' : 'Photo'} ${i + 1} of ${a.length}">${a.length > 1 ? `<figcaption>${esc(cap(i))}${i + 1} / ${a.length}${i < a.length - 1 ? ' · swipe →' : ''}</figcaption>` : ''}</figure>`).join(''); $('lb').classList.add('on'); $('lbs').scrollLeft = 0; $('lbx').focus(); return }
   if (e.target.closest('#lbx')) { $('lb').classList.remove('on'); return }
-  const ml = e.target.closest('[data-mail]'); if (ml) { navigator.clipboard?.writeText(ml.dataset.mail).then(() => toast('If Gmail opens your inbox, paste this in its search: ' + ml.dataset.mail, 8000), () => {}); return } // the link itself still opens
+  const ml = e.target.closest('[data-mail]'); if (ml) { navigator.clipboard?.writeText(ml.dataset.mail).then(() => toast('Copied. To find it in the Gmail app, paste in its search: ' + ml.dataset.mail, 8000), () => {}); return } // the link itself still opens
   const c = e.target.closest('[data-copy]'), s = e.target.closest('[data-show]'), d = e.target.closest('[data-d]'), tb = e.target.closest('#tabs [data-t]');
   if (c) { const o = SHOWS[c.dataset.copy]; const txt = c.dataset.what === 'az' ? o.sub : o.big; try { await navigator.clipboard.writeText(txt); toast('Copied ' + txt) } catch (x) { toast('Copy not allowed here') } }
   if (s) { const o = SHOWS[s.dataset.show]; $('shb').textContent = o.big; $('shs').textContent = o.sub; $('she').textContent = o.en; $('show').classList.add('on'); $('shx').focus() }
