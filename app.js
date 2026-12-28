@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '70eded31632bfaf6'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '861f9ed3913783c5'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -300,7 +300,7 @@ $('refresh').onclick = $('lockupd').onclick = $('pinupd').onclick = async e => {
 $('backbtn').onclick = () => { location.hash = '#/' };
 
 // (TRIP too: otherwise route() thinks the trip is still on screen, and the PIN screen stays after unlocking)
-const lockMem = () => { KEY = PINK = UP = TRIP = null; clearFind(); TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = ''; $('news').hidden = true; $('newsbody').innerHTML = '' };
+const lockMem = () => { KEY = PINK = UP = TRIP = null; clearFind(); TRIPMEM.clear(); $('lb').classList.remove('on'); $('show').classList.remove('on'); $('help').hidden = true; $('helpbody').innerHTML = ''; mailSheet(); $('news').hidden = true; $('newsbody').innerHTML = '' };
 let started = false;
 /* ---------- PIN lock for everyone ----------
    The admin picks it in the app (Lock › PIN lock for everyone). The app saves settings.json in the photo
@@ -506,16 +506,23 @@ function bookHTML(d) {
 $('day').addEventListener('click', e => { const s = e.target.closest('summary'), f = s && s.parentElement; if (f && f.dataset.fold) foldOpen[f.dataset.fold] = !f.open });
 // phone numbers: "+86 28 8888 9999" is dialled as is; in China it reads 028 8888 9999
 const telCN = t => t ? t.replace(/^\+86 (?=\d{2} )/, '0').replace(/^\+86 /, '') : '';
-// The booking's confirmation email (one, or a list): opens only for whoever is signed in to that mailbox.
-// iPhones get a link to the Gmail app: unofficial, it names the conversation. Android's Gmail app takes no web links (an intent://
-// to it did nothing on a real phone, not even its fallback), so Android opens the web. A tap also copies "q", a search that finds the email.
-function mailUrl(web) {
-  const id = (web.match(/thread-f:(\d+)/) || [])[1]; if (!id) return web;
-  if (IOS) return `googlegmail:///cv=${BigInt(id).toString(16)}/accountId=1&create-new-tab`;
-  return web;
+// Booking emails: "mail" (one key, or a list) names saved copies in the trip's "emails", so they open offline, on every phone.
+// Not a link into the Gmail app: Android's takes none from a web page.
+const mailBtn = m => [].concat(m || []).filter(k => TRIP.emails?.[k]).map(k => `<button class="b" data-mail="${esc(k)}">${ico.mail}${esc(TRIP.emails[k].t || 'Email')}</button>`).join('');
+let mailFrom = null; // the button that opened it gets the focus back
+function mailSheet(k, from) {
+  const m = k && TRIP?.emails?.[k]; if (!m) { $('mail').hidden = true; $('mailbody').innerHTML = ''; if (mailFrom?.isConnected) mailFrom.focus({ preventScroll: true }); mailFrom = null; return }
+  let h = `<h3>${esc(m.s)}</h3><p class="note">From ${esc(m.f)} · ${esc(m.d)}</p>${m.warn ? `<p class="mwarn">${esc(m.warn)}</p>` : ''}`, dl = '';
+  const flush = () => { if (dl) h += `<dl class="kv">${dl}</dl>`; dl = '' };
+  for (const x of m.b) { if (Array.isArray(x)) dl += `<dt>${esc(x[0])}</dt><dd>${esc(x[1])}</dd>`; else { flush(); h += x.h ? `<h4>${esc(x.h)}</h4>` : `<p>${esc(x)}</p>` } }
+  flush();
+  h += `<p class="note mfoot">Saved copy of the main details; PINs, card, passport and ticket numbers are left out. The original is in ${esc(m.box)}: copy this search and paste it in the Gmail app.</p><div class="btns"><button class="b" data-mailq="${esc(m.q)}">${ico.copy}Copy search</button>${/^https:/.test(m.u) ? `<a class="b" href="${esc(m.u)}" target="_blank" rel="noopener">${ico.mail}Gmail on the web</a>` : ''}</div>`;
+  $('mailbody').innerHTML = h; mailFrom = from || null; $('mail').hidden = false; $('mail').querySelector('.panel').scrollTop = 0; $('mailx').focus();
 }
-const mailBtn = m => [].concat(m || []).filter(x => /^https:/.test(x.u)).map(x => { const u = mailUrl(x.u);
-  return `<a class="b" href="${esc(u)}"${u === x.u ? ' target="_blank" rel="noopener"' : ''}${x.q ? ` data-mail="${esc(x.q)}"` : ''}>${ico.mail}${esc(x.t || 'Email')}</a>` }).join('');
+$('mail').addEventListener('click', async e => {
+  if (e.target.closest('[data-mailclose]')) return mailSheet();
+  const q = e.target.closest('[data-mailq]'); if (q) try { await navigator.clipboard.writeText(q.dataset.mailq); toast('Copied ' + q.dataset.mailq) } catch (x) { toast('Copy not allowed here') }
+});
 const callBtn = (t, label) => `<a class="b" href="tel:${esc(t.replace(/[^\d+]/g, ''))}">${ico.tel}${esc(label || 'Call')}</a>`;
 
 /* ---------- "Jump to now": shown when the current stop is out of sight ---------- */
@@ -794,7 +801,7 @@ document.addEventListener('click', async e => {
   const P = e.target.closest('[data-ph]');
   if (P) { const a = P.dataset.ph.split(','), qr = P.dataset.qr, cap = i => qr ? (qr.split(' · ')[i] || 'Ticket') + ' · ' : ''; $('lbs').innerHTML = a.map((k, i) => `<figure><img src="${TRIP.imgs[k]}"${qr ? ' class="qr"' : ''} alt="${qr ? 'QR code' : 'Photo'} ${i + 1} of ${a.length}">${a.length > 1 ? `<figcaption>${esc(cap(i))}${i + 1} / ${a.length}${i < a.length - 1 ? ' · swipe →' : ''}</figcaption>` : ''}</figure>`).join(''); $('lb').classList.add('on'); $('lbs').scrollLeft = 0; $('lbx').focus(); return }
   if (e.target.closest('#lbx')) { $('lb').classList.remove('on'); return }
-  const ml = e.target.closest('[data-mail]'); if (ml) { navigator.clipboard?.writeText(ml.dataset.mail).then(() => toast('Copied. To find it in the Gmail app, paste in its search: ' + ml.dataset.mail, 8000), () => {}); return } // the link itself still opens
+  const ml = e.target.closest('[data-mail]'); if (ml) return mailSheet(ml.dataset.mail, ml);
   const c = e.target.closest('[data-copy]'), s = e.target.closest('[data-show]'), d = e.target.closest('[data-d]'), tb = e.target.closest('#tabs [data-t]');
   if (c) { const o = SHOWS[c.dataset.copy]; const txt = c.dataset.what === 'az' ? o.sub : o.big; try { await navigator.clipboard.writeText(txt); toast('Copied ' + txt) } catch (x) { toast('Copy not allowed here') } }
   if (s) { const o = SHOWS[s.dataset.show]; $('shb').textContent = o.big; $('shs').textContent = o.sub; $('she').textContent = o.en; $('show').classList.add('on'); $('shx').focus() }
@@ -814,8 +821,8 @@ document.addEventListener('click', async e => {
 }
 $('shx').onclick = () => $('show').classList.remove('on');
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('help').hidden) helpSheet(false); else if (!$('news').hidden) newsSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
-  if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on') && $('help').hidden) {
+  if (e.key === 'Escape') { if ($('show').classList.contains('on')) $('show').classList.remove('on'); else if (!$('mail').hidden) mailSheet(); else if (!$('help').hidden) helpSheet(false); else if (!$('news').hidden) newsSheet(false); $('lb').classList.remove('on'); if (!$('sheet').hidden) sheet(false) }
+  if (TRIP && !$('tripview').hidden && $('plan').classList.contains('on') && !$('show').classList.contains('on') && $('help').hidden && $('mail').hidden) {
     if (e.key === 'ArrowRight' && cur < D().length - 1) go('day-' + D()[cur + 1].date);
     if (e.key === 'ArrowLeft' && cur > 0) go('day-' + D()[cur - 1].date);
   }
