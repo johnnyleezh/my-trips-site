@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '861f9ed3913783c5'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = 'f2030d863c11e243'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
@@ -465,6 +465,8 @@ function nowRow(di) {
   if (todayIdx() !== di) return -1; const n = nowIn(TRIP.timezone); const min = n.date === D()[di].date ? n.min : n.min + 1440;
   let k = -1; D()[di].rows.forEach((r, i) => { const s = startMin(r); if (s != null && s <= min) k = i }); return k;
 }
+// a row with "options" (choose one): the choices side by side under the row's own text
+const optsHTML = o => `<div class="opts">${o.map((x, k) => `<div class="op"><span class="opl">Option ${'ABCD'[k]}</span><b>${md(x.t)}</b>${x.main.map(m => `<p>${md(m)}</p>`).join('')}${x.amap ? mapBtn(x.amap) : ''}</div>`).join('')}</div>`;
 function rowHTML(r, i, now) {
   const cls = [r.travel ? 'tr' : '', r.meal ? 'ml' : '', i === now ? 'now' : '', i < now ? 'past' : ''].join(' ');
   const [, a, ap, z] = t12(r.time.replace('–', ' to ')).match(/^([\d:]+)\u00a0([AP]M)(.*)$/) || [0, r.time, '', ''], t = `${esc(a)}<small class="ap">${ap}</small>${z.trim() ? `<small>${esc(z.trim())}</small>` : ''}`;
@@ -479,7 +481,7 @@ function rowHTML(r, i, now) {
     else { if (e.dishes.length) h += '<ol>' + e.dishes.map(d => `<li>${md(d)}</li>`).join('') + '</ol>'; h += e.notes.map(x => `<p class="note">${md(x)}</p>`).join('') }
     h += '</div>' }
   if (r.amap || r.imgs) h += `<div class="btns">${r.amap ? mapBtn(r.amap) : ''}${ph(r.imgs)}</div>`;
-  return h + '</div></li>';
+  return h + `</div>${r.options ? optsHTML(r.options) : ''}</li>`;
 }
 // bookings needed on day d: flights and trains that day (and just after midnight, for the evening you leave and
 // for a day that runs past midnight), and the hotel. Uses "date" (flights, trains) and "in"/"out" (hotels).
@@ -594,7 +596,7 @@ function drawFound() {
     const day = fold([date, dayName(di), d.city, d.title].join(' ')), dates = date.split(/[\s,]+/); let l = '';
     // "15 jan" or "friday" asks for the day itself, not for every stop with a 15 in it
     if (!onlyDate) d.rows.forEach((r, i) => {
-      const e = r.eat, extra = e ? [e.t, e.dp, ...e.dishes, ...e.notes].filter(Boolean).map(plain) : [], main = r.main.map(plain).join(' '), text = fold([t12(r.time), main, ...extra].join(' '));
+      const e = r.eat, extra = [...(e ? [e.t, e.dp, ...e.dishes, ...e.notes] : []), ...(r.options || []).flatMap(o => [o.t, ...o.main])].filter(Boolean).map(plain), main = r.main.map(plain).join(' '), text = fold([t12(r.time), main, ...extra].join(' '));
       // all words must be there; the day's own words ("fri", "chongqing") help narrow, but don't list every stop
       if (!words.some(x => has(text, x)) || !words.every(x => has(text, x) || has(day, x))) return;
       const more = extra.filter(t => words.some(x => has(fold(t), x) && !has(fold(main), x))); n++;
@@ -637,7 +639,9 @@ function renderHeader() {
   const lbl = r => et((r.main[0] || (r.eat && r.eat.t) || '').replace(/\*\*/g, '')).slice(0, 140);
   if (cr) h += `<small>Now · ${et(cr.time)}</small><b>${lbl(cr)}</b>`;
   if (nxt) h += `<small style="margin-top:8px">Next · ${et(nxt.time)}</small><b>${lbl(nxt)}</b>`;
-  const am = (nxt && nxt.amap) || (cr && cr.amap); if (am) h += `<div class="row2"><a class="b" href="${esc(amapUrl(am))}" aria-label="Open in Amap">${ico.map}Map</a></div>`;
+  const op = (cr && cr.options) || (nxt && nxt.options), am = (nxt && nxt.amap) || (cr && cr.amap); // while choosing: a map for each option
+  if (op) h += `<div class="row2">${op.filter(o => o.amap).map(o => `<a class="b" href="${esc(amapUrl(o.amap))}" aria-label="Open ${esc(o.short || o.t)} in Amap">${ico.map}${esc(o.short || o.t)}</a>`).join('')}</div>`;
+  else if (am) h += `<div class="row2"><a class="b" href="${esc(amapUrl(am))}" aria-label="Open in Amap">${ico.map}Map</a></div>`;
   nc.innerHTML = h;
 }
 function renderStay() {

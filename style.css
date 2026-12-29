@@ -268,3 +268,7 @@ html:has(#lb.on,#show.on,.sheet:not([hidden])){overflow:hidden}
 html:not(.zoomed):not(:has(#lb.on)){touch-action:pan-x pan-y}
 #mailbody h3{font-size:18px;line-height:1.3;margin:4px 0;overflow-wrap:anywhere}#mailbody h4{font-size:15px;margin:16px 0 0}#mailbody p{margin:8px 0;font-size:15px;line-height:1.45}#mailbody p.note{font-size:13px}#mailbody .kv{font-size:15px;gap:6px 14px;grid-template-columns:minmax(84px,auto) minmax(0,1fr)}#mailbody .kv dd{overflow-wrap:anywhere;user-select:text}#mailbody .mfoot{margin-top:18px;padding-top:12px;border-top:1px solid var(--line)}#mailbody .mwarn{background:color-mix(in srgb,#e0a100 20%,var(--card));border-radius:12px;padding:10px 12px}
 #newsbody h3{font-size:16px;margin:18px 0 6px}#newsbody ul{margin:0;padding-left:20px}#newsbody li{margin:0 0 6px;font-size:15px;line-height:1.4}
+.opts{grid-column:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:-16px;position:relative}
+.op{display:flex;flex-direction:column;align-items:flex-start;gap:6px;background:var(--card);border:1px solid var(--line);border-top:4px solid var(--red);border-radius:14px;padding:10px 12px;font-size:15px;line-height:1.4;word-break:keep-all;overflow-wrap:anywhere}
+.op p{margin:0}.op>b{font-size:16px;line-height:1.3}.op .b{margin-top:auto}.opl{font-size:12px;font-weight:700;color:var(--redd)}
+@media(max-width:600px){.opts{grid-column:1/-1}}
