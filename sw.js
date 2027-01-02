@@ -3,8 +3,8 @@
 //   then take over. A failed or half-published download changes nothing: the old set stays and it is retried.
 // - fetch: answer from the saved set at once, so opening the app never waits for the network.
 // A request with a query string (?t=…, ?fresh=…) always goes to the network.
-const CACHE = 'trips-1798851719723';
-const FILES = {"index.html":"27ac40b8d7d3b869","style.css":"c77b7bfc913afa6c","app.js":"83bd22441f132ac4","site.json":"21236b4c31dca932","slots.json":"9f4c94a500e71034","manifest.webmanifest":"8152234f47da7063","icon.svg":"d197c977f58e18f8","icon-192.png":"88c697a5a0134a2e","icon-512.png":"d8767e9c3b4d86c5","trips/2027-01-chengdu-chongqing.bin":"f689fe7691ac3625"}; // path -> SHA-256 (hex, first 16), filled in by tools/build.mjs
+const CACHE = 'trips-1798851864286';
+const FILES = {"index.html":"27ac40b8d7d3b869","style.css":"c77b7bfc913afa6c","app.js":"83bd22441f132ac4","site.json":"21236b4c31dca932","slots.json":"bf126b0eb4febe27","manifest.webmanifest":"8152234f47da7063","icon.svg":"d197c977f58e18f8","icon-192.png":"88c697a5a0134a2e","icon-512.png":"d8767e9c3b4d86c5","trips/2027-01-chengdu-chongqing.bin":"85e20ce4c7b9691a"}; // path -> SHA-256 (hex, first 16), filled in by tools/build.mjs
 const abs = p => new URL(p, self.registration.scope).href;
 
 async function download(path) {
