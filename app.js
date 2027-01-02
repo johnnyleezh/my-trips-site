@@ -1,6 +1,6 @@
 'use strict';
 (() => {
-const CODE = '1bc76c072b4a1502'; // hash of the app's own code, filled in by tools/build.mjs
+const CODE = '7eb98943252abc7a'; // hash of the app's own code, filled in by tools/build.mjs
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 // trip.json and tickets use 24-hour times; on screen they read as AM/PM ("20:00–22:00" -> "8:00–10:00 PM")
